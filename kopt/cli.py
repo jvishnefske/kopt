@@ -247,16 +247,16 @@ def cmd_compare(a):
 
 # ---------------------------------------------------------------- dispatch
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog='kopt', description=__doc__)
+    ap = argparse.ArgumentParser(prog='kopt', description=__doc__, allow_abbrev=False)
     sub = ap.add_subparsers(dest='cmd', required=True)
 
-    p = sub.add_parser('inspect', help='board model + rules/net classes/frozen/edge/diff pairs/bus summary')
+    p = sub.add_parser('inspect', allow_abbrev=False, help='board model + rules/net classes/frozen/edge/diff pairs/bus summary')
     common(p)
     p.add_argument('--init-config', nargs='?', const='-', help='write a starter kopt.toml (default next to the project)')
     p.add_argument('--force', action='store_true')
     p.set_defaults(func=cmd_inspect)
 
-    p = sub.add_parser('verify', help='fill, DRC+parity, ERC, netlist diff, side/edge/keepout, metrics; gates')
+    p = sub.add_parser('verify', allow_abbrev=False, help='fill, DRC+parity, ERC, netlist diff, side/edge/keepout, metrics; gates')
     common(p)
     p.add_argument('--board', help='verify this .kicad_pcb inside the project (default: the project board)')
     p.add_argument('--gate', default='', help=f'fail (exit 2) unless these pass: {",".join(__import__("kopt.verify", fromlist=["GATES"]).GATES)}')
@@ -266,25 +266,25 @@ def main(argv=None):
     p.add_argument('--drc-ignore', help='violation types not counted as errors')
     p.set_defaults(func=cmd_verify)
 
-    p = sub.add_parser('compare', help='metric table + rank verdict for boards')
+    p = sub.add_parser('compare', allow_abbrev=False, help='metric table + rank verdict for boards')
     p.add_argument('boards', nargs='+')
     p.add_argument('--config'); p.add_argument('--rank'); p.add_argument('--json-report'); p.add_argument('--work')
     p.add_argument('--drc', action='store_true', help='also run DRC (staged copies)')
     p.set_defaults(func=cmd_compare)
 
     from .place import cmd as place_cmd
-    p = sub.add_parser('place', help='placement: spacing for routability, shrink, edge/side rules')
+    p = sub.add_parser('place', allow_abbrev=False, help='placement: spacing for routability, shrink, edge/side rules')
     common(p); place_cmd.add_args(p); p.set_defaults(func=place_cmd.run)
 
     from .route import cmd as route_cmd
-    p = sub.add_parser('route', help='route selected nets: general router or --bus lattice router')
+    p = sub.add_parser('route', allow_abbrev=False, help='route selected nets: general router or --bus lattice router')
     common(p); route_cmd.add_args(p); p.set_defaults(func=route_cmd.run)
 
     from . import pipeline
-    p = sub.add_parser('run', help='place -> route -> verify with one shared budget; A/B over seeds/variants')
+    p = sub.add_parser('run', allow_abbrev=False, help='place -> route -> verify with one shared budget; A/B over seeds/variants')
     common(p); pipeline.add_args(p); p.set_defaults(func=pipeline.run)
 
-    p = sub.add_parser('serve', help='HTTP API gateway (FastAPI): inspect/verify/compare + background place/route/run jobs')
+    p = sub.add_parser('serve', allow_abbrev=False, help='HTTP API gateway (FastAPI): inspect/verify/compare + background place/route/run jobs')
     p.add_argument('--host', default='127.0.0.1', help='bind address (default localhost only)')
     p.add_argument('--port', type=int, default=8765)
     p.add_argument('--root', action='append', help='projects must resolve under one of these dirs (repeatable; default cwd)')
@@ -292,7 +292,7 @@ def main(argv=None):
     p.add_argument('--jobs-dir', help='work dirs of background jobs (default ./kopt-jobs)')
     p.set_defaults(func=lambda a: __import__('kopt.api', fromlist=['serve']).serve(a), no_telemetry=True)
 
-    p = sub.add_parser('telemetry', help='trial store: list | export (csv/jsonl for model training) | path')
+    p = sub.add_parser('telemetry', allow_abbrev=False, help='trial store: list | export (csv/jsonl for model training) | path')
     p.add_argument('action', choices=['list', 'export', 'path'])
     p.add_argument('--store', help='trial store dir (default $KOPT_TELEMETRY or ~/.local/share/kopt/telemetry)')
     p.add_argument('--format', choices=['csv', 'jsonl'], default='csv')

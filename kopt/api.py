@@ -89,18 +89,29 @@ class Gateway:
         raise HTTPException(403, f'{what} outside the allowed roots')
 
     def check_args(self, args):
+        """Validate job args. Flags are matched by exact name only (kopt.cli parsers use allow_abbrev=False, and any
+        abbreviation of a gateway-controlled or path flag is rejected here as well); path values and @file values are
+        confined to the roots in both the `--flag value` and the `--flag=value` form."""
         out = []
         prev = None
-        for i, s in enumerate(args):
+        for s in args:
             if not isinstance(s, str):
                 raise HTTPException(422, 'args must be strings')
             if s.startswith('-'):
-                flag = s.split('=', 1)[0]
+                flag, eq, val = s.partition('=')
                 if flag in FORBIDDEN_FLAGS:
                     raise HTTPException(403, f'{flag} is set by the gateway')
-                if '=' in s and flag in PATH_FLAGS:
-                    s = flag + '=' + self.confine(s.split('=', 1)[1], flag)
-                prev = flag
+                if flag.startswith('--') and any(f != flag and f.startswith(flag) for f in FORBIDDEN_FLAGS + PATH_FLAGS):
+                    raise HTTPException(422, f'abbreviated flag {flag} is not allowed; use the full option name')
+                if eq:
+                    if flag in PATH_FLAGS:
+                        val = self.confine(val, flag)
+                    elif val.startswith('@'):
+                        val = '@' + self.confine(val[1:], flag)
+                    s = flag + '=' + val
+                    prev = None
+                else:
+                    prev = flag
             else:
                 if prev is None:
                     raise HTTPException(422, 'positional arguments are not allowed (the project is a separate field)')
@@ -162,10 +173,11 @@ class Gateway:
         jid = uuid.uuid4().hex[:12]
         work = os.path.join(self.jobs_dir, jid)
         os.makedirs(work)
-        argv = [sys.executable, '-m', 'kopt.cli', req.cmd, project, '--work', work, '--quiet']
+        # user args first, gateway-controlled flags last (argparse keeps the last value of a repeated option)
+        argv = [sys.executable, '-m', 'kopt.cli', req.cmd, project] + args + ['--work', work, '--quiet']
         if req.cmd != 'verify':
             argv += ['--out', os.path.join(work, 'out')]
-        argv += ['--json-report', os.path.join(work, 'report.json')] + args
+        argv += ['--json-report', os.path.join(work, 'report.json')]
         log = open(os.path.join(work, 'log.txt'), 'w')
         p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.jobs[jid] = {'id': jid, 'cmd': req.cmd, 'project': project, 'args': args, 'work': work, 'proc': p,
