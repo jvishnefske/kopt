@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+/work*/
+/result*
+.pytest_cache/
+rust/target/
+/result-rs
+corpus-gen/target/
+/corpus/cache/
+rust/target*/
+
+/scratch/
+
+# local builds / packaging
+/result-py
+plugins/kicad/dist/
+plugins/kicad/plugins/bin/

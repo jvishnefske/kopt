@@ -1,0 +1,78 @@
+# Configuration: `kopt.toml`
+
+kopt has one configuration file. Everything board-specific (net patterns, rails, length groups, gate rules) lives
+in it or on the command line; the code names no board. Every section and key is optional; every table rejects
+unknown keys, so a typo is an error rather than a silently ignored setting.
+
+```sh
+kopt init board.kicad_pcb              # a commented starter <board dir>/kopt.toml (inspects the board)
+kopt init board.kicad_pcb --out -      # print it instead
+kopt config --schema > kopt.schema.json   # JSON Schema (editor completion: taplo / Even Better TOML)
+kopt config show board.kicad_pcb       # the effective config for that board, defaults filled in
+kopt config check kopt.toml            # validate; exit 1 when invalid
+```
+
+The Rust schema in `rust/src/config.rs` is the source of truth; `kopt config --schema` prints it.
+
+## Where kopt looks
+
+1. `--config FILE` (must exist), for every command;
+2. else `<board dir>/kopt.toml` when it exists;
+3. else the defaults.
+
+The engine trees (`kopt zoo`, `kopt legacy`) load a config only with `--config`.
+
+## Trust rule for tool paths
+
+`[kicad] cli`, `python` and `pythonpath` name programs that kopt executes. They are honoured only from a trusted
+source:
+
+- `--config FILE` given on the command line;
+- the user config: `$XDG_CONFIG_HOME/kopt/config.toml`, else `~/.config/kopt/config.toml` (only its `[kicad]`
+  section is read);
+- the environment (`KICAD_CLI`, `KICAD_PYTHON`, `KICAD_PYTHONPATH`, see the README).
+
+In a `kopt.toml` that was discovered next to a board they are ignored with a warning, so opening a downloaded
+project cannot make kopt run a binary it names. `--trust-project-config` lifts this for one run. Paths must be
+absolute.
+
+```toml
+# ~/.config/kopt/config.toml
+[kicad]
+cli = "/usr/bin/kicad-cli"
+python = "/usr/bin/python3"
+pythonpath = "/usr/lib/python3/dist-packages"
+```
+
+## Patterns
+
+Net and reference patterns are regexes matched **anchored** (`^(?:...)$`) against the full net name or its short
+name (without the sheet path). A pattern may be a string or an array of strings (OR-ed). `@file` reads one pattern
+per line (blank lines and `#` comments skipped); a relative `@file` resolves against the config file's directory.
+
+## Sections
+
+| section | used by | main keys |
+|---|---|---|
+| `[route]` | `kopt route` defaults | `preset` (best), `budget` (size \| auto \| number), `wall` (s), `seed`, `nets`, `never_worse` (soft \| strict \| off) |
+| `[rules]`, `[[rules.region]]` | rules, router | `dru_clearance` (netclass \| max), `derive_regions`, `derive_perimeter`, `derive_via`; regions: `name`, `nets`, `footprints`, `rect`, `layers`, `width`, `clearance`, `margin`, `via`, `vip`, `escape_layers`, `escape_rows` |
+| `[score]` | fast scorer | `fills` (stale \| delta \| full) |
+| `[fine_escape]` | `fine-escape*` stages | `nets`, `hard_nets`, `soft_nets`, `protect_nets`, `protect_vias`, `reduce_vias.*` |
+| `[gate]` | `kopt gate`, `kopt check` | `checks`, `max_unrouted`, `bottom_allow`, `movable`, `max_move`, `through_only`, `allow_drc_types` |
+| `[check.drc]` / `[check.parity]` / `[check.unrouted]` | `kopt check` | `refill`, `max_errors`, `ignore_types`; `max_issues`; `source` (kicad \| drc), `max` |
+| `[length]`, `[[length.group]]` | `kopt check length`, `kopt tune` | `unit`, `from`, `to`, `pad_hit`, `pair_suffixes`; groups: `name`, `nets`, `max`, `min`, `match`, `pair_match`, `ref_max`, `ref_min` |
+| `[check.length]` | `kopt check length` | `rules` (a rule pack such as `rules/ddr3-imx6.toml`) |
+| `[tune]` | `kopt tune` | `layers`, `rounds`, meander geometry |
+| `[stackup]` | power, length | `preset` (e.g. `jlc-6l`) or copper thickness per layer class |
+| `[power]`, `[power.rails.<name>]` | `kopt check power`, `kopt power` | `dt`; per rail `net`, `current`, `source`, `clusters` |
+| `[check.power]`, `[check.bom]` | `kopt check power` / `bom` | `via_fail`; `field`, `table`, `basic_class`, `exceptions`, stock limits |
+| `[kicad]` | tool discovery | `cli`, `python`, `pythonpath` (trusted sources only, see above) |
+| `[rank]`, `[edge_footprints]`, `[edges]`, `[side]`, `[bus.*]`, `[length_groups.*]`, `[placement]` | the deprecated Python engine | kept so existing files stay valid |
+
+`kopt config show` prints every key with its default; `kopt config --schema` documents each one.
+
+## Examples
+
+- `rules/ddr3-imx6.toml`, `rules/rgmii.toml`: length rule packs (`--rules`, or `[check.length] rules`).
+- `examples/power.kopt.toml`: rails, stackup and BOM rules of a small made-up board (a worked example to adapt).
+- `examples/jlc-classes.csv`: the offline part-class table that example's BOM check reads.

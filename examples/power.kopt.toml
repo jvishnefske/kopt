@@ -1,0 +1,54 @@
+# EXAMPLE ONLY: power rails and BOM rules of a small made-up 4-layer board. Copy and adapt for your own board:
+# nothing here is a default.
+#
+#   kopt --config examples/power.kopt.toml check board.kicad_pcb power bom
+#   kopt --config examples/power.kopt.toml power rules board.kicad_pcb --stackup 1oz
+
+[stackup]
+preset = "1oz"               # 1 oz on every layer
+
+[gate]
+bottom_allow = "U1"
+
+[power]
+dt = 10.0                    # allowed temperature rise, C (IPC-2221)
+
+# 5 V from the input connector J1 feeds two converters.
+[power.rails."+5V"]
+net = "+5V"
+current = 3.0
+source = ["J1"]
+[power.rails."+5V".clusters."converters"]
+loads = ["U2", "U3"]
+[power.rails."+5V".clusters."U2 branch (+3V3, 1.2 A)"]
+loads = ["U2"]
+current = 1.2
+
+[power.rails."+3V3"]
+net = "+3V3"
+current = 2.0
+source = ["L1.2"]
+[power.rails."+3V3".clusters."MCU and peripherals"]
+loads = ["U1", "=0R"]
+[power.rails."+3V3".clusters."sensor branch (U4, 0.3 A)"]
+loads = ["U4"]
+current = 0.3
+
+[power.rails."+1V2"]
+net = "+1V2"
+current = 1.5
+realistic = 0.9
+source = ["L2.2"]
+loads = ["U1"]
+
+[check.power]
+via_fail = false             # via ampacity is reported, not asserted
+
+[check.bom]
+field = "LCSC"
+table = "jlc-classes.csv"    # EXAMPLE snapshot of JLC part classes, not authoritative
+exclude = "U1"               # bottom side, hand-assembled
+bare = "(TP|FID|MH)\\d+"
+bare_footprint = ".*Tag-Connect.*"
+basic_only = "(R|C|D)\\d+"   # every fitted R / C / D is a JLC basic part
+exceptions = []

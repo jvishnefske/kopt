@@ -1,0 +1,1195 @@
+//! `kopt.toml`: the one configuration file of kopt (everything board-specific lives here or on the CLI).
+//!
+//! The Rust schema below is the single source of truth: `kopt config --schema` prints it as JSON Schema,
+//! `kopt config check` validates a file against it, `kopt init` writes a starter file. Every section is optional and
+//! every table rejects unknown keys (`deny_unknown_fields`): a typo is an error, not a silently ignored setting.
+//!
+//! # Sections
+//!
+//! | section | consumer |
+//! |---|---|
+//! | `[rules]`, `[[rules.region]]` | rules / the router zoo (neck-down regions, derived regions, DRU clearance mode) |
+//! | `[rank]` | legacy router ranking order |
+//! | `[score]` | the zoo's fast scorer (zone fill mode) |
+//! | `[fine_escape]` (+ `.reduce_vias`) | the `fine-escape*` stages (P1d) |
+//! | `[route]` | `kopt route` defaults (preset, budget, wall time, seed, nets, never-worse) |
+//! | `[gate]` | `kopt gate` / `kopt check` thresholds (max unrouted, bottom side, moves, through vias, DRC types) |
+//! | `[check.<name>]` | per-check options (`drc`, `parity`, `unrouted`, `length`; placeholders `power`, `bom`) |
+//! | `[kicad]` | KiCad tool locations (`cli`, `python`, `pythonpath`) |
+//! | `[length]`, `[[length.group]]` | `kopt check length` / `kopt tune` rule groups (rule packs: `rules/*.toml`) |
+//! | `[tune]` | `kopt tune` (accordion / trombone tuner options) |
+//! | `[stackup]` | copper thickness per layer class (`preset = "jlc-6l"` = JLC06161H-3313: 1 oz outer, 0.5 oz inner); P4 |
+//! | `[power]`, `[power.rails.<name>]` | power rails (net, source pads, loads, current, ΔT): `kopt check power`, `kopt power ..` (P4) |
+//! | `[check.power]`, `[check.bom]` | options of `kopt check power` / `kopt check bom` (P3b) |
+//! | `[edge_footprints]`, `[edges]`, `[side]`, `[bus.*]`, `[length_groups.*]`, `[placement]` | Python-only consumers of the legacy `kopt` package (kept so existing files stay valid); free-form |
+//!
+//! # Resolved divergences from the former Python reader (`kopt/config.py`)
+//!
+//! `kopt/config.py` is deprecated; it still reads the same file for the Python-only keys. One semantics each:
+//!
+//! 1. `rules.dru_clearance`: same in both (`netclass` | `max`).
+//! 2. `rules.region[]` name / nets / footprints / rect / layers / width / clearance / margin: same.
+//! 3. `rules.region[]` via / vip / escape_layers / escape_rows: Rust schema (Python ignored them).
+//! 4. `rules.derive_regions` / `derive_perimeter` / `derive_via`: Rust only.
+//! 5. `score.fills`: Rust only.
+//! 6. `rank.order`: same.
+//! 7. `edge_footprints`, `edges.auto`: Python-only, schema-listed as free-form tables (port with P3).
+//! 8. `side.rule` / `side.bottom_allow`: `[gate] bottom_allow` is the key; `side.bottom_allow` is read as its alias
+//!    when `[gate] bottom_allow` is unset ([`Config::bottom_allow`]).
+//! 9. `bus`, `length_groups`: free-form (Python consumers); `length_groups` is superseded by `[[length.group]]` (P3).
+//! 10. `placement`, `route`: `placement` stays free-form (Python); `[route]` is redefined ([`RouteCfg`]).
+//! 11. regex semantics: every pattern is **anchored** (full match, `^(?:..)$`) against the full or the short net name
+//!     (`net_match`); a pattern may be a string **or an array of strings** (OR-ed); `@file` loads one pattern per line
+//!     (blank lines and `#` comments skipped), OR-ed.
+//! 12. `@file` paths are relative to **the config file's directory** (Python: the CWD); absolute paths stay.
+//! 13. discovery: `--config PATH` (must exist), else `<board dir>/kopt.toml` when it exists, else the defaults
+//!     ([`discover`]). The engine trees (`kopt zoo`, `kopt legacy`) keep explicit-only loading.
+//! 14. unknown keys: an error (`deny_unknown_fields`) instead of silently ignored (both readers ignored them).
+//! 15. defaults merge: Rust `Default` impls per section (Python: dict deep merge); a missing key is its default.
+use regex::Regex;
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// A net / reference pattern: one regex, or an array of regexes (OR-ed). Stored as one regex string.
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum PatternSchema {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PatternIn {
+    One(String),
+    Many(Vec<String>),
+}
+
+fn join_patterns(v: Vec<String>) -> String {
+    if v.len() == 1 {
+        return v.into_iter().next().unwrap_or_default();
+    }
+    v.into_iter().map(|p| format!("(?:{p})")).collect::<Vec<_>>().join("|")
+}
+
+/// serde `deserialize_with` for `Option<String>` pattern fields: accepts a string or an array of strings.
+pub fn de_pattern<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<PatternIn>::deserialize(d)?.map(|p| match p {
+        PatternIn::One(s) => s,
+        PatternIn::Many(v) => join_patterns(v),
+    }))
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RegionCfg {
+    pub name: String,
+    /// nets of the region (pattern)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub nets: Option<String>,
+    /// footprints (references) whose pads span the region (pattern)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub footprints: Option<String>,
+    /// explicit rectangle [x0, y0, x1, y1] (mm) instead of `footprints`
+    pub rect: Option<[f64; 4]>,
+    pub layers: Vec<String>,
+    pub width: Option<f64>,
+    pub clearance: Option<f64>,
+    pub margin: Option<f64>,
+    /// via [diameter, drill] used inside the region (through via)
+    pub via: Option<[f64; 2]>,
+    /// via-in-pad allowed for pads inside the region (filled + capped vias)
+    pub vip: bool,
+    pub escape_layers: Vec<String>,
+    pub escape_rows: Option<usize>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RulesCfg {
+    /// `netclass` (KiCad 10: net-class clearance wins over custom DRU clearance rules) | `max` (the stricter)
+    pub dru_clearance: String,
+    pub region: Vec<RegionCfg>,
+    /// router zoo: derive neck-down regions from the board (`zoo::ir::regions`) when no `region` is configured
+    pub derive_regions: bool,
+    /// derived regions also for perimeter packages (QFN / QFP / SON / connectors), not only pad arrays
+    pub derive_perimeter: bool,
+    /// via of a derived array region: "minimum" (the board's smallest legal via; default, measured 2026-11-26) |
+    /// "largest" (the largest that fits the pocket)
+    pub derive_via: String,
+}
+impl Default for RulesCfg {
+    fn default() -> Self {
+        RulesCfg { dru_clearance: "netclass".into(), region: vec![], derive_regions: true, derive_perimeter: true, derive_via: "minimum".into() }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Default, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RankCfg {
+    pub order: Option<String>,
+}
+
+/// `[score]`: how the zoo's fast scorer treats zone fills (`zoo::score::fast`).
+#[derive(Clone, Debug, Deserialize, Serialize, Default, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScoreCfg {
+    /// `stale` (the stored fills as they are), `delta` (default: refill around changed copper) or `full`
+    pub fills: crate::zoo::ir::refill::Mode,
+}
+
+/// Free-form table (Python-only consumers and the P3 / P4 placeholders).
+pub type Table = BTreeMap<String, serde_json::Value>;
+
+#[derive(Clone, Debug, Deserialize, Serialize, Default, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub rules: RulesCfg,
+    pub rank: RankCfg,
+    pub score: ScoreCfg,
+    pub fine_escape: FineEscapeCfg,
+    pub route: RouteCfg,
+    pub gate: GateCfg,
+    pub check: CheckCfg,
+    pub kicad: KicadCfg,
+    /// `[length]` + `[[length.group]]`: length / skew rule groups (`kopt check length`, `kopt tune`); usually in a
+    /// rule pack (`--rules FILE.toml`, `[check.length] rules`) that has only this section
+    pub length: LengthCfg,
+    /// `[tune]`: options of the accordion / trombone tuner (`kopt tune`)
+    pub tune: TuneCfg,
+    /// `[power]`: power rails (`[power.rails.<name>]`) and IPC-2221 defaults (P4)
+    pub power: PowerCfg,
+    /// `[stackup]`: copper thickness of outer / inner layers (power rules, ampacity)
+    pub stackup: StackupCfg,
+    // ---- Python-only keys of the legacy `kopt` package (free-form, kept valid) ----
+    pub edge_footprints: Table,
+    pub edges: Table,
+    pub side: SideCfg,
+    pub bus: BTreeMap<String, Table>,
+    pub length_groups: BTreeMap<String, Table>,
+    pub placement: Table,
+    #[serde(skip)]
+    pub path: Option<String>,
+    #[serde(skip)]
+    pub raw: Option<serde_json::Value>,
+}
+
+// ------------------------------------------------------------------------------------------- [fine_escape] (P1d)
+
+/// `[fine_escape]`: options of the `fine-escape*` stages (`zoo::stages::fine_escape::FxParams::merged`). Every key
+/// is optional; an empty section (the default) leaves the stages as registered. Net regexes are `rx` patterns
+/// (anchored, `@file`) matched against the full or the short net name (`net_match`), so `DRAM_.*` matches
+/// `/CPU-DDR3, DDR3 MEM/DRAM_A4` and `\+.*` every power net however deep its sheet path (lessons E48 / E68).
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct FineEscapeCfg {
+    /// only open nets matching this are routed
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub nets: Option<String>,
+    /// nets never ripped
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub hard_nets: Option<String>,
+    /// when set, only signal nets matching this may be ripped
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub soft_nets: Option<String>,
+    /// protected pours: zones of these nets are keep-outs for tracks and (`protect_vias`, default true) vias (E86)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub protect_nets: Option<String>,
+    pub protect_vias: Option<bool>,
+    /// `outer-pours`: every outer-layer pour but the ground's is a track keep-out (rex zone_prot.py); `none`
+    pub protect_auto: Option<String>,
+    /// reduce-vias mode after the open targets (E42 / E67)
+    pub reduce_vias: Option<ReduceViasCfg>,
+}
+
+/// `[fine_escape.reduce_vias]`
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReduceViasCfg {
+    /// target nets (default: every complete signal net)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub nets: Option<String>,
+    /// via cost in via pitches (default 12)
+    pub via_pitches: Option<f64>,
+    /// accept an equal board via count when the target loses vias and every touched net ends <= this many
+    pub equal_cap: Option<usize>,
+    /// only nets with more vias than this (default 2)
+    pub min_vias: Option<usize>,
+}
+
+// ------------------------------------------------------------------------------------- end [fine_escape] (P1d)
+
+// ------------------------------------------------------------------------------------------- P2: product sections
+
+/// `[route]`: defaults of `kopt route` (a CLI flag wins).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RouteCfg {
+    /// `best` | `fast` | `classic`, or any registered zoo entry name
+    pub preset: String,
+    /// work units: `size` (by pads x copper layers), `auto` (by pads) or a number such as `2e8`
+    pub budget: String,
+    /// wall-clock deadline, seconds (none: the budget alone ends the run, so a seed is reproducible)
+    pub wall: Option<f64>,
+    pub seed: u64,
+    /// only changes on these nets are written back (pattern); copper of other nets stays as it is
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub nets: Option<String>,
+    /// never-worse guard: `soft` (default) | `strict` | `off`
+    pub never_worse: String,
+}
+impl Default for RouteCfg {
+    fn default() -> Self {
+        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into() }
+    }
+}
+
+/// `[gate]`: thresholds of `kopt gate` (port of `scripts/final_gate.py`) and of the route acceptance.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct GateCfg {
+    /// most unrouted connections allowed on the final board (`kopt gate`, default 0)
+    pub max_unrouted: Option<usize>,
+    /// references allowed on the bottom side (pattern; alias: `[side] bottom_allow`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub bottom_allow: Option<String>,
+    /// also allow every part already on the bottom of the base board
+    pub bottom_allow_current: bool,
+    /// footprints that may move (pattern; default `(C|R|L|FB|D|TP)\d+`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub movable: Option<String>,
+    /// largest move of a movable footprint, mm
+    pub max_move: f64,
+    /// every via must be a through via (JLC-style fab)
+    pub through_only: bool,
+    /// DRC violation types whose new occurrences do not fail the gate
+    pub allow_drc_types: Vec<String>,
+    /// checks `kopt gate` runs (names of the check registry, `kopt check --list`)
+    pub checks: Vec<String>,
+}
+impl Default for GateCfg {
+    fn default() -> Self {
+        GateCfg {
+            max_unrouted: None,
+            bottom_allow: None,
+            bottom_allow_current: false,
+            movable: None,
+            max_move: 1.0,
+            through_only: true,
+            allow_drc_types: vec![],
+            checks: vec!["drc".into(), "parity".into(), "unrouted".into(), "reload".into(), "sides".into(), "vias".into(), "moves".into()],
+        }
+    }
+}
+
+/// `[check.*]`: per-check options. Known checks are typed; later phases add theirs (P3 `length`, P4 `power`, `bom`).
+#[derive(Clone, Debug, Deserialize, Serialize, Default, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CheckCfg {
+    pub drc: DrcCheckCfg,
+    pub parity: ParityCheckCfg,
+    pub unrouted: UnroutedCheckCfg,
+    pub length: LengthCheckCfg,
+    /// `kopt check power` (P3b)
+    pub power: PowerCheckCfg,
+    /// `kopt check bom` (P3b)
+    pub bom: BomCheckCfg,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct DrcCheckCfg {
+    /// refill zones before the DRC (`kicad-cli pcb drc --refill-zones`)
+    pub refill: bool,
+    /// without a base board: the most DRC errors allowed (warnings never fail)
+    pub max_errors: usize,
+    /// violation types ignored by the verdict
+    pub ignore_types: Vec<String>,
+}
+impl Default for DrcCheckCfg {
+    fn default() -> Self {
+        DrcCheckCfg { refill: true, max_errors: 0, ignore_types: vec![] }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ParityCheckCfg {
+    /// most schematic-parity issues allowed (without a base board)
+    pub max_issues: usize,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct UnroutedCheckCfg {
+    /// `kicad` (pcbnew connectivity with zones refilled, as `scripts/kicad_unrouted.py`) | `drc` (the DRC's
+    /// unconnected items, no Python needed)
+    pub source: String,
+    /// most unrouted connections allowed without a base board (default: `[gate] max_unrouted`, else 0)
+    pub max: Option<usize>,
+}
+impl Default for UnroutedCheckCfg {
+    fn default() -> Self {
+        UnroutedCheckCfg { source: "kicad".into(), max: None }
+    }
+}
+
+// ------------------------------------------------------------------------------------------- length (P3)
+
+/// `[check.length]`: options of `kopt check length`.
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LengthCheckCfg {
+    /// rule pack: a TOML file with a `[length]` section (`[[length.group]]` ...), relative to the config file's
+    /// directory; `--rules FILE` wins. Without either, the config's own `[length]` section is used.
+    pub rules: Option<String>,
+}
+
+/// `[length]`: length / skew rule groups for `kopt check length` and `kopt tune` (rule packs: `rules/*.toml`).
+///
+/// A member is a net matching a group's `nets` with a pad on a `from` footprint; it is measured from that pad to
+/// every pad of a `to` footprint on the net (each such branch is checked; T topologies branch by branch), through
+/// populated series resistors (`series_refs`, value <= `series_max` ohm) when the net reaches no `to` part itself.
+/// The length is the shortest connected routed path: tracks and arcs plus via barrels (stackup distance between the
+/// copper mid-planes where the path enters and leaves the via); stubs are off the path and reported separately.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LengthCfg {
+    /// unit of every length in this section: `mm` | `mil` | `in`
+    pub unit: String,
+    /// footprints where the paths start (pattern; default `U1`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub from: Option<String>,
+    /// footprints where the paths end (pattern; default `U\d+`); footprints matching `from` are never ends
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub to: Option<String>,
+    /// series parts walked through (pattern on the reference; default `R\d+`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub series_refs: Option<String>,
+    /// largest series resistor walked through, ohm (22R / 33R terminations, 0R links)
+    pub series_max: f64,
+    /// nets a series part never leads to (pattern; default power and ground names)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub power_nets: Option<String>,
+    /// when a track end or via joins a pad: `inside` (the end point lies inside the pad outline: pcbnew `HitTest`,
+    /// the checklist pytest), `overlap` (its copper overlaps the pad: KiCad's connectivity), `auto` (default:
+    /// `inside`, and `overlap` for a pad that nothing of the net lies inside, lesson E69)
+    pub pad_hit: String,
+    /// net-name suffix pairs that make two members a differential pair (P first)
+    pub pair_suffixes: Vec<[String; 2]>,
+    pub group: Vec<LengthGroup>,
+}
+impl Default for LengthCfg {
+    fn default() -> Self {
+        LengthCfg {
+            unit: "mm".into(),
+            from: None,
+            to: None,
+            series_refs: None,
+            series_max: 100.0,
+            power_nets: None,
+            pad_hit: "auto".into(),
+            pair_suffixes: vec![["_P".into(), "_N".into()], ["+".into(), "-".into()], ["P".into(), "N".into()]],
+            group: vec![],
+        }
+    }
+}
+
+/// `[[length.group]]`: one group of members and its rules (lengths in the section's `unit`). Rules read strictly:
+/// `match` is the spread (longest - shortest) of the group, per far-end part.
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LengthGroup {
+    pub name: String,
+    /// member nets (pattern, matched against the full or the short net name)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub nets: Option<String>,
+    /// overrides `[length] from` / `to` for this group
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub from: Option<String>,
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub to: Option<String>,
+    /// every member at most / at least this long
+    pub max: Option<f64>,
+    pub min: Option<f64>,
+    /// spread of the group (longest - shortest member) at most this
+    #[serde(rename = "match")]
+    pub match_: Option<f64>,
+    /// P/N of every differential pair of the group (see `pair_suffixes`) within this of each other
+    pub pair_match: Option<f64>,
+    /// reference group (`ref`): its shortest member to the same far-end part is the reference length R
+    #[serde(rename = "ref")]
+    pub reference: Option<String>,
+    /// every member at most R + `ref_max` (e.g. 0: no longer than the clock)
+    pub ref_max: Option<f64>,
+    /// every member at least R + `ref_min` (e.g. -200 mil)
+    pub ref_min: Option<f64>,
+    /// the group's own clock member (pattern): every other member within `clock_match` of it
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub clock: Option<String>,
+    pub clock_match: Option<f64>,
+    /// `kopt tune`: tune the members to this length (default: derived from the rules)
+    pub target: Option<f64>,
+    /// `kopt tune`: leave this group alone (it is still checked, and still a reference)
+    pub no_tune: bool,
+}
+
+/// `[tune]`: the accordion / trombone tuner of `kopt tune` (lengths in mm).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct TuneCfg {
+    /// copper layers the tuner may meander on (canonical `In2.Cu` or user names; empty: every copper layer)
+    pub layers: Vec<String>,
+    /// largest meander amplitude (leg height)
+    pub amplitude: f64,
+    /// edge-to-edge gap between accordion legs (mm; the guide's 3x the 0.1 mm DDR width)
+    pub gap: f64,
+    /// extra clearance on top of the board rules for new copper
+    pub margin: f64,
+    /// centre line of new copper to the net's own other copper (no T shortcut: KiCad and the length model would
+    /// connect copper that touches, lesson E65)
+    pub own_clearance: f64,
+    /// no meander leg closer than this to a segment end
+    pub end_margin: f64,
+    /// most length added to one net per round-robin turn (neighbours share a corridor)
+    pub turn_cap: f64,
+    /// round-robin rounds
+    pub rounds: usize,
+    /// zones of these nets are refilled around new copper (pattern; default `GND`); other nets' fills are obstacles
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub yield_zones: Option<String>,
+    /// prefer meanders near this point [x, y] (mm)
+    pub toward: Option<[f64; 2]>,
+    /// differential pairs: `auto` (coupled meanders where P and N run parallel, else P / N as singles to one
+    /// target) | `coupled` | `single`
+    pub pair: String,
+    /// trombones off a via fanout track where no accordion fits (lesson E65)
+    pub viatromb: bool,
+    /// shorten: replace old 45-degree sawtooth tuning runs by a straight line when it is clear (lesson E63)
+    pub unzig: bool,
+    /// margin kept from the band edges when the targets are derived from the rules (fraction of the tolerance)
+    pub band_margin: f64,
+}
+impl Default for TuneCfg {
+    fn default() -> Self {
+        TuneCfg {
+            layers: vec![],
+            amplitude: 2.5,
+            gap: 0.3,
+            margin: 0.01,
+            own_clearance: 0.25,
+            end_margin: 0.35,
+            turn_cap: 2.0,
+            rounds: 40,
+            yield_zones: None,
+            toward: None,
+            pair: "auto".into(),
+            viatromb: true,
+            unzig: true,
+            band_margin: 0.25,
+        }
+    }
+}
+
+/// A rule pack file: only a `[length]` section.
+#[derive(Clone, Debug, Deserialize, Serialize, Default, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RulePack {
+    pub length: LengthCfg,
+}
+
+impl LengthCfg {
+    /// mm per unit of `unit`
+    pub fn scale(&self) -> anyhow::Result<f64> {
+        Ok(match self.unit.as_str() {
+            "mm" => 1.0,
+            "mil" => 0.0254,
+            "in" => 25.4,
+            u => anyhow::bail!("length.unit = {u:?}: mm | mil | in"),
+        })
+    }
+
+    /// The same rules in mm (`unit = "mm"`).
+    pub fn in_mm(&self) -> anyhow::Result<LengthCfg> {
+        let k = self.scale()?;
+        let mut c = self.clone();
+        c.unit = "mm".into();
+        for g in c.group.iter_mut() {
+            for v in [&mut g.max, &mut g.min, &mut g.match_, &mut g.pair_match, &mut g.ref_max, &mut g.ref_min, &mut g.clock_match, &mut g.target] {
+                if let Some(x) = v.as_mut() {
+                    *x *= k;
+                }
+            }
+        }
+        Ok(c)
+    }
+
+    /// Load a rule pack (`@file` patterns relative to its directory), validated.
+    pub fn load_pack(path: &Path) -> anyhow::Result<LengthCfg> {
+        let t = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("rule pack {}: {e}", path.display()))?;
+        let mut p: RulePack = toml::from_str(&t).map_err(|e| anyhow::anyhow!("rule pack {}: {e}", path.display()))?;
+        if let Some(d) = path.parent() {
+            for f in p.length.patterns_mut() {
+                resolve_at(f, d);
+            }
+        }
+        p.length.validate().map_err(|e| anyhow::anyhow!("rule pack {}: {e:#}", path.display()))?;
+        Ok(p.length)
+    }
+
+    fn patterns_mut(&mut self) -> Vec<&mut Option<String>> {
+        let mut v = vec![&mut self.from, &mut self.to, &mut self.series_refs, &mut self.power_nets];
+        for g in self.group.iter_mut() {
+            v.extend([&mut g.nets, &mut g.from, &mut g.to, &mut g.clock]);
+        }
+        v
+    }
+
+    pub fn validate(&mut self) -> anyhow::Result<()> {
+        self.scale()?;
+        anyhow::ensure!(["auto", "overlap", "inside"].contains(&self.pad_hit.as_str()), "length.pad_hit = {:?}: auto | inside | overlap", self.pad_hit);
+        for p in self.patterns_mut().into_iter().flatten() {
+            rx(p).map_err(|e| anyhow::anyhow!("pattern {p:?}: {e}"))?;
+        }
+        let names: Vec<&str> = self.group.iter().map(|g| g.name.as_str()).collect();
+        for (i, g) in self.group.iter().enumerate() {
+            anyhow::ensure!(!g.name.is_empty(), "length.group[{i}]: no name");
+            anyhow::ensure!(names.iter().filter(|n| **n == g.name).count() == 1, "length.group {:?}: name used twice", g.name);
+            anyhow::ensure!(g.nets.is_some(), "length.group {:?}: no nets", g.name);
+            if let Some(r) = &g.reference {
+                anyhow::ensure!(names.contains(&r.as_str()) && r != &g.name, "length.group {:?}: ref {r:?} is not another group", g.name);
+            }
+            anyhow::ensure!(g.reference.is_some() || (g.ref_max.is_none() && g.ref_min.is_none()), "length.group {:?}: ref_max / ref_min need ref", g.name);
+            anyhow::ensure!(g.clock.is_some() == g.clock_match.is_some(), "length.group {:?}: clock and clock_match go together", g.name);
+        }
+        Ok(())
+    }
+}
+
+impl TuneCfg {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(["auto", "coupled", "single"].contains(&self.pair.as_str()), "tune.pair = {:?}: auto | coupled | single", self.pair);
+        anyhow::ensure!(self.amplitude > 0.0 && self.gap > 0.0 && self.turn_cap > 0.0, "tune: amplitude, gap and turn_cap must be > 0");
+        if let Some(p) = &self.yield_zones {
+            rx(p).map_err(|e| anyhow::anyhow!("tune.yield_zones {p:?}: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// `@rel/path` -> `@<dir>/rel/path`.
+fn resolve_at(p: &mut Option<String>, dir: &Path) {
+    if let Some(s) = p.as_mut() {
+        if let Some(f) = s.strip_prefix('@') {
+            if Path::new(f).is_relative() {
+                *s = format!("@{}", dir.join(f).display());
+            }
+        }
+    }
+}
+
+/// `[kicad]`: tool locations (see `kicad::locate`). These keys name programs kopt executes, so they are honoured
+/// only from a trusted source: `--config FILE`, the user-level config (`$XDG_CONFIG_HOME/kopt/config.toml`) or,
+/// with `--trust-project-config`, the board's own `kopt.toml`. In an auto-discovered project config they are
+/// ignored with a warning ([`Config::strip_untrusted`]); a downloaded project cannot make kopt run its binaries.
+/// Paths must be absolute.
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct KicadCfg {
+    /// kicad-cli executable
+    pub cli: Option<String>,
+    /// a python with pcbnew importable (KiCad's own)
+    pub python: Option<String>,
+    /// PYTHONPATH for `python` (e.g. KiCad's site-packages)
+    pub pythonpath: Option<String>,
+}
+
+impl KicadCfg {
+    /// Executables and Python paths must be absolute (a relative path would resolve against wherever kopt runs).
+    pub fn validate(&self) -> anyhow::Result<()> {
+        for (k, v) in [("kicad.cli", &self.cli), ("kicad.python", &self.python)] {
+            if let Some(p) = v {
+                anyhow::ensure!(Path::new(p).is_absolute(), "{k} = {p:?}: must be an absolute path");
+            }
+        }
+        if let Some(pp) = &self.pythonpath {
+            for d in std::env::split_paths(pp) {
+                anyhow::ensure!(d.is_absolute(), "kicad.pythonpath entry {:?}: must be an absolute path", d.display());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The user-level config file: `$XDG_CONFIG_HOME/kopt/config.toml`, else `~/.config/kopt/config.toml`.
+pub fn user_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").filter(|s| !s.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("kopt").join("config.toml"))
+}
+
+/// The `[kicad]` section of the user-level config (trusted: the user's own file); defaults when there is none.
+pub fn user_kicad() -> anyhow::Result<KicadCfg> {
+    match user_config_path().filter(|p| p.is_file()) {
+        Some(p) => {
+            let mut c = Config::load(Some(&p))?;
+            c.validate().map_err(|e| anyhow::anyhow!("{}: {e:#}", p.display()))?;
+            Ok(c.kicad)
+        }
+        None => Ok(KicadCfg::default()),
+    }
+}
+
+// ------------------------------------------------------------------------------------------- P3b / P4: power
+/// `[stackup]`: copper of the board stackup, for IPC-2221 (P4). `preset = "jlc-6l"` is JLCPCB's standard 6-layer
+/// JLC06161H-3313 (outer 1 oz = 0.035 mm, inner 0.5 oz = 0.0175 mm); explicit `outer_mm` / `inner_mm` win over the
+/// preset. Without a preset or values: 1 oz outer / 0.5 oz inner.
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct StackupCfg {
+    /// `jlc-6l` (JLC06161H-3313) | `1oz` (all layers 1 oz) | `2oz-outer` (2 oz outer, 1 oz inner)
+    pub preset: Option<String>,
+    /// outer (F.Cu / B.Cu) copper thickness, mm
+    pub outer_mm: Option<f64>,
+    /// inner copper thickness, mm
+    pub inner_mm: Option<f64>,
+}
+
+/// The stackup presets: name -> (outer mm, inner mm, description).
+pub const STACKUP_PRESETS: [(&str, f64, f64, &str); 3] = [
+    ("jlc-6l", 0.035, 0.0175, "JLCPCB standard 6-layer JLC06161H-3313: outer 1 oz, inner 0.5 oz"),
+    ("1oz", 0.035, 0.035, "1 oz on every layer"),
+    ("2oz-outer", 0.070, 0.035, "2 oz outer, 1 oz inner"),
+];
+
+impl StackupCfg {
+    /// (outer mm, inner mm) of `preset` (the CLI's `--stackup` wins over the config's preset).
+    pub fn resolve(&self, preset: Option<&str>) -> anyhow::Result<(f64, f64)> {
+        let name = preset.or(self.preset.as_deref());
+        let (mut o, mut i) = (0.035, 0.0175);
+        if let Some(n) = name {
+            let p = STACKUP_PRESETS.iter().find(|p| p.0 == n).ok_or_else(|| {
+                anyhow::anyhow!("stackup preset {n:?}: one of {}", STACKUP_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", "))
+            })?;
+            (o, i) = (p.1, p.2);
+        }
+        // explicit values win over the config preset, not over a CLI preset
+        if preset.is_none() {
+            o = self.outer_mm.unwrap_or(o);
+            i = self.inner_mm.unwrap_or(i);
+        }
+        anyhow::ensure!(o > 0.0 && i > 0.0, "stackup copper thickness must be positive ({o} / {i} mm)");
+        Ok((o, i))
+    }
+}
+
+/// `[power]`: rails and IPC-2221 defaults.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PowerCfg {
+    /// allowed temperature rise, °C (default 10; a rail's `dt` wins)
+    pub dt: f64,
+    /// via barrel plating thickness, mm (via ampacity; default 0.025)
+    pub via_plating: f64,
+    /// board minimum track width, mm (generated rules never go below it; default 0.05)
+    pub min_width: f64,
+    pub rails: BTreeMap<String, RailCfg>,
+}
+impl Default for PowerCfg {
+    fn default() -> Self {
+        PowerCfg { dt: 10.0, via_plating: 0.025, min_width: 0.05, rails: BTreeMap::new() }
+    }
+}
+
+/// `[power.rails.<name>]`: one power rail. Pad specs are `REF` (every pad of REF on the net), `REF.PAD` or `=VALUE`
+/// (every footprint with that value).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RailCfg {
+    /// the net (full name, e.g. `+3V3` or `/PWR 3V3, 1V375/PHASE1_3V3`)
+    pub net: String,
+    /// rated (maximum) current, A: the basis of the width rules and of the check
+    pub current: f64,
+    /// expected load current, A (reported beside the rated one; default = `current`)
+    pub realistic: Option<f64>,
+    /// allowed temperature rise, °C (default `[power] dt`)
+    pub dt: Option<f64>,
+    /// source pads (regulator output, inductor pad, connector)
+    pub source: Vec<String>,
+    /// load pads: one cluster named `loads` (alternative or addition to `clusters`)
+    pub loads: Vec<String>,
+    /// named load clusters, each checked separately (a union of sinks hides narrow branches, E72)
+    pub clusters: BTreeMap<String, ClusterCfg>,
+    /// raster pitch of the neck analysis, mm (default: 1/12 of the outer rule width, 0.025 .. 0.1)
+    pub pitch: Option<f64>,
+    /// copper within this distance of a source / load pad inside its courtyard is free (neck-down), mm (default 1.0)
+    pub exempt_mm: Option<f64>,
+    /// copper within this distance of a via ring is free (current spreading at the barrel), mm (default 0.5)
+    pub via_exempt_mm: Option<f64>,
+    /// generate width rules for this rail (`kopt power rules`; default true)
+    pub rules: Option<bool>,
+}
+
+/// One named load cluster of a rail.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClusterCfg {
+    pub loads: Vec<String>,
+    /// the cluster's current, A (default: the rail's `current`)
+    pub current: Option<f64>,
+}
+
+/// `[check.power]`
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PowerCheckCfg {
+    /// only these rails (pattern on the rail name; default all)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub rails: Option<String>,
+    /// via ampacity below the cluster current fails the rail too (default false: reported only, as test_power_copper.py)
+    pub via_fail: bool,
+    /// analyse this copper dump (the helper's `power_dump` JSON, relative to the config file) instead of refilling and
+    /// dumping the board (reproducible runs, tests)
+    pub dump: Option<String>,
+    /// rails analysed in parallel (default: rayon's thread count)
+    pub jobs: Option<usize>,
+}
+
+/// `[check.bom]`: assembly BOM checks against an offline part-class table (no network).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct BomCheckCfg {
+    /// the footprint / symbol field holding the LCSC part number
+    pub field: String,
+    /// well-formed part numbers (pattern; default `C\d+`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub number: Option<String>,
+    /// offline class table (CSV with columns `lcsc`, `class` and optionally `stock`, `mpn`, `checked`); relative to
+    /// the config file. Example data only: refresh it from the supplier before ordering.
+    pub table: Option<String>,
+    /// parts not placed by the assembler (pattern on the reference; hand-assembled parts)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub exclude: Option<String>,
+    /// bare-copper parts (pattern on the reference; default `(TP|FID|MH)\d+`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub bare: Option<String>,
+    /// bare-copper footprints (pattern on the footprint name, e.g. `.*Tag-Connect.*`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub bare_footprint: Option<String>,
+    /// parts that must be of class `basic_class` (pattern on the reference, e.g. `(R|C|D)\d+`; default none)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub basic_only: Option<String>,
+    /// the table's class value for basic parts (default `base`)
+    pub basic_class: String,
+    /// stock below this fails (when the table has a `stock` column; default: stock is reported only)
+    pub min_stock: Option<u64>,
+    /// owner-accepted exceptions
+    pub exceptions: Vec<BomException>,
+}
+impl Default for BomCheckCfg {
+    fn default() -> Self {
+        BomCheckCfg {
+            field: "LCSC".into(),
+            number: None,
+            table: None,
+            exclude: None,
+            bare: None,
+            bare_footprint: None,
+            basic_only: None,
+            basic_class: "base".into(),
+            min_stock: None,
+            exceptions: vec![],
+        }
+    }
+}
+
+/// An owner-accepted BOM exception: `ref` (and optionally the part number) is not held to the class / stock rules.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct BomException {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub lcsc: Option<String>,
+    pub reason: String,
+}
+
+/// `[side]` (Python-only; `bottom_allow` is the alias of `[gate] bottom_allow`).
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SideCfg {
+    /// `top-only` | `any`
+    pub rule: Option<String>,
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub bottom_allow: Option<String>,
+}
+
+impl Config {
+    /// Load `path` (None: the defaults). `@file` patterns are resolved against the file's directory.
+    pub fn load(path: Option<&Path>) -> anyhow::Result<Config> {
+        match path {
+            Some(p) if p.exists() => {
+                let t = std::fs::read_to_string(p)?;
+                let mut c = Config::parse(&t).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
+                c.path = Some(p.display().to_string());
+                let v: toml::Value = toml::from_str(&t)?;
+                c.raw = serde_json::to_value(v).ok();
+                if let Some(d) = p.parent() {
+                    c.resolve_files(d);
+                }
+                Ok(c)
+            }
+            Some(p) => anyhow::bail!("config not found: {}", p.display()),
+            None => Ok(Config::default()),
+        }
+    }
+
+    /// Parse TOML text (no `@file` resolution).
+    pub fn parse(text: &str) -> anyhow::Result<Config> {
+        Ok(toml::from_str(text)?)
+    }
+
+    /// `[gate] bottom_allow`, else its alias `[side] bottom_allow`.
+    pub fn bottom_allow(&self) -> Option<&str> {
+        self.gate.bottom_allow.as_deref().or(self.side.bottom_allow.as_deref())
+    }
+
+    /// Every pattern field of the schema (for `@file` resolution and validation).
+    fn patterns_mut(&mut self) -> Vec<&mut Option<String>> {
+        let mut v: Vec<&mut Option<String>> = vec![];
+        for r in self.rules.region.iter_mut() {
+            v.push(&mut r.nets);
+            v.push(&mut r.footprints);
+        }
+        let f = &mut self.fine_escape;
+        v.extend([&mut f.nets, &mut f.hard_nets, &mut f.soft_nets, &mut f.protect_nets]);
+        if let Some(r) = f.reduce_vias.as_mut() {
+            v.push(&mut r.nets);
+        }
+        v.extend([&mut self.route.nets, &mut self.gate.bottom_allow, &mut self.gate.movable, &mut self.side.bottom_allow]);
+        v.extend(self.length.patterns_mut());
+        v.push(&mut self.tune.yield_zones);
+        let b = &mut self.check.bom;
+        v.extend([&mut self.check.power.rails, &mut b.number, &mut b.exclude, &mut b.bare, &mut b.bare_footprint, &mut b.basic_only]);
+        v
+    }
+
+    /// `@rel/path` -> `@<dir>/rel/path` in every pattern field (divergence 12).
+    pub fn resolve_files(&mut self, dir: &Path) {
+        if let Some(tb) = self.check.power.dump.as_mut() {
+            if Path::new(tb.as_str()).is_relative() {
+                *tb = dir.join(tb.as_str()).display().to_string();
+            }
+        }
+        if let Some(tb) = self.check.bom.table.as_mut() {
+            if Path::new(tb.as_str()).is_relative() {
+                *tb = dir.join(tb.as_str()).display().to_string();
+            }
+        }
+        for p in self.patterns_mut() {
+            if let Some(s) = p.as_mut() {
+                if let Some(f) = s.strip_prefix('@') {
+                    if Path::new(f).is_relative() {
+                        *s = format!("@{}", dir.join(f).display());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compile every pattern (errors name the bad one) and check the enumerated strings.
+    pub fn validate(&mut self) -> anyhow::Result<()> {
+        for p in self.patterns_mut().into_iter().flatten() {
+            rx(p).map_err(|e| anyhow::anyhow!("pattern {p:?}: {e}"))?;
+        }
+        anyhow::ensure!(["netclass", "max"].contains(&self.rules.dru_clearance.as_str()), "rules.dru_clearance = {:?}: netclass | max", self.rules.dru_clearance);
+        anyhow::ensure!(["minimum", "largest"].contains(&self.rules.derive_via.as_str()), "rules.derive_via = {:?}: minimum | largest", self.rules.derive_via);
+        anyhow::ensure!(["soft", "strict", "off"].contains(&self.route.never_worse.as_str()), "route.never_worse = {:?}: soft | strict | off", self.route.never_worse);
+        anyhow::ensure!(["kicad", "drc"].contains(&self.check.unrouted.source.as_str()), "check.unrouted.source = {:?}: kicad | drc", self.check.unrouted.source);
+        crate::zoo::arena::BudgetSpec::parse(&self.route.budget)?;
+        self.stackup.resolve(None)?;
+        anyhow::ensure!(self.power.dt > 0.0 && self.power.via_plating > 0.0 && self.power.min_width >= 0.0, "power: dt and via_plating must be positive");
+        for (n, r) in &self.power.rails {
+            anyhow::ensure!(!r.net.is_empty(), "power.rails.{n}: net is required");
+            anyhow::ensure!(r.current > 0.0, "power.rails.{n}: current must be positive");
+            anyhow::ensure!(r.dt.map(|d| d > 0.0).unwrap_or(true), "power.rails.{n}: dt must be positive");
+            anyhow::ensure!(!r.source.is_empty(), "power.rails.{n}: source is required");
+            for (c, cl) in &r.clusters {
+                anyhow::ensure!(!cl.loads.is_empty(), "power.rails.{n}.clusters.{c}: loads is required");
+                anyhow::ensure!(cl.current.map(|i| i > 0.0).unwrap_or(true), "power.rails.{n}.clusters.{c}: current must be positive");
+            }
+        }
+        self.kicad.validate()?;
+        self.length.validate()?;
+        self.tune.validate()?;
+        Ok(())
+    }
+
+    /// Remove the keys that name programs or Python paths (`[kicad] cli / python / pythonpath`) from a config that
+    /// was not explicitly trusted; returns the removed keys.
+    pub fn strip_untrusted(&mut self) -> Vec<&'static str> {
+        let mut v = vec![];
+        let k = &mut self.kicad;
+        for (name, f) in [("kicad.cli", &mut k.cli), ("kicad.python", &mut k.python), ("kicad.pythonpath", &mut k.pythonpath)] {
+            if f.take().is_some() {
+                v.push(name);
+            }
+        }
+        v
+    }
+
+    /// The JSON schema of `kopt.toml`.
+    pub fn schema() -> serde_json::Value {
+        serde_json::to_value(schemars::schema_for!(Config)).unwrap_or_default()
+    }
+}
+
+/// Config discovery (divergence 13): `explicit` (must exist), else `<board dir>/kopt.toml` when it exists.
+pub fn discover(explicit: Option<&Path>, board: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        return Some(p.to_path_buf());
+    }
+    let dir = board.and_then(|b| if b.is_dir() { Some(b.to_path_buf()) } else { b.parent().map(|d| d.to_path_buf()) })?;
+    let dir = if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir };
+    let p = dir.join("kopt.toml");
+    p.exists().then_some(p)
+}
+
+/// Compile a user regex for full matching. `@file` loads one pattern per line (OR-ed).
+pub fn rx(pattern: &str) -> anyhow::Result<Regex> {
+    let p = if let Some(f) = pattern.strip_prefix('@') {
+        let t = std::fs::read_to_string(f).map_err(|e| anyhow::anyhow!("pattern file {f}: {e}"))?;
+        t.lines().map(|l| l.trim()).filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| format!("(?:{})", l)).collect::<Vec<_>>().join("|")
+    } else {
+        pattern.to_string()
+    };
+    Ok(Regex::new(&format!("^(?:{})$", p))?)
+}
+
+pub fn short_net(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// Match a (full-match) regex against the full net name or its short form.
+pub fn net_match(r: &Regex, name: &str) -> bool {
+    r.is_match(name) || r.is_match(short_net(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+    }
+
+    #[test]
+    fn defaults_and_empty() {
+        let mut c = Config::parse("").unwrap();
+        assert_eq!(c.route.preset, "best");
+        assert_eq!(c.route.budget, "size");
+        assert!(c.rules.derive_regions);
+        assert_eq!(c.gate.max_move, 1.0);
+        assert!(c.check.drc.refill);
+        c.validate().unwrap();
+    }
+
+    #[test]
+    fn unknown_keys_are_errors() {
+        assert!(Config::parse("[route]\npreset = 'fast'\nbudgte = 'size'\n").is_err());
+        assert!(Config::parse("[nonsense]\nx = 1\n").is_err());
+        assert!(Config::parse("[[rules.region]]\nname = 'a'\nfootprint = 'U1'\n").is_err());
+        assert!(Config::parse("[fine_escape]\nhard_net = 'X'\n").is_err());
+        assert!(Config::parse("[check.drc]\nrefil = true\n").is_err());
+        // free-form placeholders accept anything
+        // power rails are typed (P4)
+        assert!(Config::parse("[power.rails.vdd]\nv = 1.1\n").is_err());
+        assert!(Config::parse("[stackup]\npreset = 'jlc-6l'\nouter = 1\n").is_err());
+        assert!(Config::parse("[check.bom]\ntabel = 'x.csv'\n").is_err());
+        // typed P3 sections
+        assert!(Config::parse("[tune]\namplitud = 1\n").is_err());
+        assert!(Config::parse("[[length.group]]\nname = 'a'\nnet = 'X'\n").is_err());
+        assert!(Config::parse("[check.length]\nrule = 'x'\n").is_err());
+    }
+
+    #[test]
+    fn enumerated_values_are_checked() {
+        assert!(Config::parse("[route]\nnever_worse = 'maybe'\n").unwrap().validate().is_err());
+        assert!(Config::parse("[route]\nbudget = 'lots'\n").unwrap().validate().is_err());
+        assert!(Config::parse("[route]\nnets = '('\n").unwrap().validate().is_err());
+        Config::parse("[route]\nbudget = '2e8'\n").unwrap().validate().unwrap();
+    }
+
+    #[test]
+    fn pattern_string_or_array() {
+        let c = Config::parse("[route]\nnets = ['DRAM_.*', 'USB_D[PN]']\n[gate]\nbottom_allow = 'U1|U2'\n").unwrap();
+        let r = rx(c.route.nets.as_deref().unwrap()).unwrap();
+        assert!(net_match(&r, "/CPU/DRAM_A4"));
+        assert!(net_match(&r, "USB_DP"));
+        assert!(!net_match(&r, "USB_DPX"), "anchored");
+        assert_eq!(c.bottom_allow(), Some("U1|U2"));
+        let one = Config::parse("[fine_escape]\nhard_nets = ['X']\n").unwrap();
+        assert_eq!(one.fine_escape.hard_nets.as_deref(), Some("X"));
+    }
+
+    #[test]
+    fn side_alias() {
+        let c = Config::parse("[side]\nrule = 'top-only'\nbottom_allow = 'U1'\n").unwrap();
+        assert_eq!(c.bottom_allow(), Some("U1"));
+        let c = Config::parse("[side]\nbottom_allow = 'U1'\n[gate]\nbottom_allow = 'U2'\n").unwrap();
+        assert_eq!(c.bottom_allow(), Some("U2"), "[gate] wins");
+    }
+
+    #[test]
+    fn at_file_relative_to_config_dir() {
+        let d = std::env::temp_dir().join(format!("kopt-cfg-test-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("sub/nets.txt"), "# comment\nDRAM_.*\n\nUSB_DP\n").unwrap();
+        std::fs::write(d.join("kopt.toml"), "[route]\nnets = '@sub/nets.txt'\n").unwrap();
+        let mut c = Config::load(Some(&d.join("kopt.toml"))).unwrap();
+        let p = c.route.nets.clone().unwrap();
+        assert!(p.starts_with('@') && Path::new(&p[1..]).is_absolute(), "{p}");
+        c.validate().unwrap();
+        let r = rx(&p).unwrap();
+        assert!(r.is_match("DRAM_A0") && r.is_match("USB_DP") && !r.is_match("comment"));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn discovery() {
+        let d = std::env::temp_dir().join(format!("kopt-cfg-disc-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let b = d.join("x.kicad_pcb");
+        assert_eq!(discover(None, Some(&b)), None);
+        std::fs::write(d.join("kopt.toml"), "").unwrap();
+        assert_eq!(discover(None, Some(&b)), Some(d.join("kopt.toml")));
+        assert_eq!(discover(None, Some(&d)), Some(d.join("kopt.toml")));
+        assert_eq!(discover(Some(Path::new("/x/y.toml")), Some(&b)), Some(PathBuf::from("/x/y.toml")));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Every kopt.toml in the repo loads under the strict schema.
+    #[test]
+    fn existing_files_load() {
+        let r = repo();
+        let files = vec![r.join("tests/golden/sample.kopt.toml"), r.join("tests/golden/place_edges.toml")];
+        let mut n = 0;
+        for f in files.iter().filter(|f| f.exists()) {
+            let mut c = Config::load(Some(f)).unwrap_or_else(|e| panic!("{}: {e:#}", f.display()));
+            c.validate().unwrap_or_else(|e| panic!("{}: {e:#}", f.display()));
+            n += 1;
+        }
+        // the repo checkout has these files
+        assert!(n >= 1 || !r.join("tests/golden").exists(), "{n}");
+    }
+
+    #[test]
+    fn schema_lists_sections() {
+        let s = Config::schema();
+        let props = s["properties"].as_object().unwrap();
+        for k in ["rules", "route", "gate", "check", "kicad", "tune", "length", "power", "fine_escape", "score", "rank"] {
+            assert!(props.contains_key(k), "{k}");
+        }
+        assert_eq!(s["additionalProperties"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn tool_keys_are_stripped_from_untrusted_configs_and_must_be_absolute() {
+        let mut c = Config::parse("[kicad]\ncli = '/evil/kicad-cli'\npython = '/evil/python'\npythonpath = '/evil'\n[route]\npreset = 'fast'\n").unwrap();
+        c.validate().unwrap();
+        assert_eq!(c.strip_untrusted(), ["kicad.cli", "kicad.python", "kicad.pythonpath"]);
+        assert_eq!(c.kicad, KicadCfg::default());
+        assert_eq!(c.route.preset, "fast", "other keys stay");
+        assert!(c.strip_untrusted().is_empty());
+        assert!(Config::parse("[kicad]\ncli = 'bin/kicad-cli'\n").unwrap().validate().is_err());
+        assert!(Config::parse("[kicad]\npython = 'python3'\n").unwrap().validate().is_err());
+        assert!(Config::parse("[kicad]\npythonpath = '/ok:rel'\n").unwrap().validate().is_err());
+    }
+
+    #[test]
+    fn length_groups_units_and_validation() {
+        let t = "[length]\nunit = 'mil'\n[[length.group]]\nname = 'clk'\nnets = 'CLK_[PN]'\nmax = 2250\npair_match = 5\n\
+                 [[length.group]]\nname = 'addr'\nnets = ['A\\d+', 'BA\\d']\nref = 'clk'\nref_max = 0\nref_min = -200\nmatch = 25\n";
+        let mut c = Config::parse(t).unwrap();
+        c.validate().unwrap();
+        let mm = c.length.in_mm().unwrap();
+        assert!((mm.group[0].max.unwrap() - 57.15).abs() < 1e-9);
+        assert!((mm.group[1].ref_min.unwrap() + 5.08).abs() < 1e-9);
+        assert_eq!(mm.group[1].match_, Some(25.0 * 0.0254));
+        assert_eq!(mm.unit, "mm");
+        assert!(rx(mm.group[1].nets.as_deref().unwrap()).unwrap().is_match("BA2"));
+        for bad in ["[length]\nunit = 'cm'\n", "[[length.group]]\nname = 'a'\nnets = 'X'\nref = 'b'\n", "[[length.group]]\nname = 'a'\nnets = 'X'\nref_max = 0\n",
+            "[[length.group]]\nname = 'a'\n", "[[length.group]]\nname = 'a'\nnets = 'X'\n[[length.group]]\nname = 'a'\nnets = 'Y'\n", "[tune]\npair = 'both'\n"] {
+            assert!(Config::parse(bad).unwrap().validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn fine_escape_toml_unchanged() {
+        let c: Config = toml::from_str("[fine_escape]\nhard_nets = 'DRAM_.*'\n[fine_escape.reduce_vias]\nequal_cap = 4\n").unwrap();
+        assert_eq!(c.fine_escape.hard_nets.as_deref(), Some("DRAM_.*"));
+        assert_eq!(c.fine_escape.reduce_vias.unwrap().equal_cap, Some(4));
+    }
+
+    #[test]
+    fn power_rails_stackup_and_bom() {
+        let mut c = Config::parse(
+            "[stackup]\npreset = 'jlc-6l'\n[power]\ndt = 10\n[power.rails.VIN]\nnet = '+VIN'\ncurrent = 5.0\nsource = ['J4']\nloads = ['U11', 'U13']\n\
+             [power.rails.VIN.clusters.u11]\nloads = ['U11']\ncurrent = 1.0\n[check.bom]\ntable = 'classes.csv'\nbasic_only = '(R|C|D)\\\\d+'\n\
+             [[check.bom.exceptions]]\nref = 'D4'\nlcsc = 'C1'\nreason = 'owner'\n",
+        )
+        .unwrap();
+        c.validate().unwrap();
+        let r = &c.power.rails["VIN"];
+        assert_eq!((r.net.as_str(), r.current, r.source.len(), r.clusters["u11"].current), ("+VIN", 5.0, 1, Some(1.0)));
+        assert_eq!(c.stackup.resolve(None).unwrap(), (0.035, 0.0175));
+        assert_eq!(c.stackup.resolve(Some("2oz-outer")).unwrap(), (0.07, 0.035));
+        assert!(c.stackup.resolve(Some("nope")).is_err());
+        assert_eq!(c.check.bom.exceptions[0].reference, "D4");
+        let s = StackupCfg { preset: Some("jlc-6l".into()), outer_mm: Some(0.07), inner_mm: None };
+        assert_eq!(s.resolve(None).unwrap(), (0.07, 0.0175), "explicit values win over the config preset");
+        assert!(Config::parse("[power.rails.x]\nnet = 'X'\ncurrent = 0\nsource = ['U1']\n").unwrap().validate().is_err());
+        assert!(Config::parse("[power.rails.x]\nnet = 'X'\ncurrent = 1\n").unwrap().validate().is_err(), "source required");
+        let sch = Config::schema();
+        assert!(sch["properties"].as_object().unwrap().contains_key("stackup"));
+    }
+
+    /// The example rail file loads under the strict schema.
+    #[test]
+    fn example_power_rails_load() {
+        let f = repo().join("examples/power.kopt.toml");
+        if f.exists() {
+            let mut c = Config::load(Some(&f)).unwrap_or_else(|e| panic!("{}: {e:#}", f.display()));
+            c.validate().unwrap();
+            assert!(c.power.rails.len() >= 3);
+        }
+    }
+}

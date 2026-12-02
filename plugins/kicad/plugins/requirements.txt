@@ -1,0 +1,2 @@
+# kicad-python 0.8+ is needed for Board.flip_items (KiCad 10.0.6+); 0.9.x is the KiCad 10 line
+kicad-python>=0.8.0,<0.10

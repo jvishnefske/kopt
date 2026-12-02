@@ -1,0 +1,5 @@
+#!/bin/sh
+# dev wrapper: run kopt from this checkout using the flake-built envs (nix build .#kopt .#kopt-solve -o result)
+H=$(cd "$(dirname "$0")/.." && pwd)
+export KOPT_HOME="$H"
+exec "$H/result/bin/kopt" "$@"

@@ -1,0 +1,21 @@
+{
+  "preset": "fast",
+  "budget": "3e7",
+  "boards": {
+    "nrfmicro": {
+      "unrouted_after": 6,
+      "unrouted_before": 36,
+      "board_out": "fb6c4e282486c7c61a6529539fe8cc8c1c3dff9fd905480b5f1b0225e9188616"
+    },
+    "smartknob-view-base": {
+      "unrouted_after": 1,
+      "unrouted_before": 50,
+      "board_out": "f8f787022eb3d8c374270f8dae5433a505c94339bcb886576e0c920d12a33bfa"
+    },
+    "antmicro-arty-expansion": {
+      "unrouted_after": 0,
+      "unrouted_before": 68,
+      "board_out": "980e8a47bfa626f5ab3d5af2942b938cd0157e3c0513696f10c3e64b6ab33e84"
+    }
+  }
+}

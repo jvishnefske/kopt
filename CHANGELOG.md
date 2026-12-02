@@ -1,0 +1,63 @@
+# Changelog
+
+## 0.2.0 (unreleased)
+
+First open-source release (MIT). One Rust binary, `kopt`, replaces the Python engine for routing.
+
+### Router: the zoo close-out (P0 / zoo rounds 1-3)
+
+- Routers are pure `Board -> Board` stages ranked by one arena on a corpus of real open-hardware boards (train /
+  validation / held-out) plus certified synthetic boards; three improvement rounds, then the stop rule fired
+  (best validation gain below its CI width twice).
+- Shipped presets: `best` = `pfan-tail-fx-r5p` (validation 0.881 #1, train 0.933 #1, held-out uncapped 0.898 #1),
+  `fast` = `portfolio-merge-esc4-pfan-tail60` (0.78-0.91x the wall time), `classic` = `pathfinder-v1`.
+- Engine work that got there: BGA / QFN / connector pattern fan-out, min-cost-flow escape routing, transactional
+  fine-grid escape, funded stub pruning, big-polygon obstacles, Margin graphics as board edges, order-independent
+  IR sharing, per-job thread budgets, approximate zone refill in the fast scorer, KiCad truth scoring.
+
+### P1: presets and engine fixes
+
+- Default build registers only the presets' closure; `--features zoo-research` (and `smt`, Z3) for the rest.
+- `best` size guard: `select-by-features` above 2 400 pads. `--budget size` (pads x copper layers).
+- Fixes: portfolio deadline cancel, prune-stubs2 through-pad tails, split-plane landings, duplicate-track rips in
+  the write-back, fine-escape Margin edges, `[fine_escape]` options (default off), reduce-vias stage; no board
+  names in defaults.
+
+### P2: the `kopt` CLI
+
+- `kopt route | check | gate | inspect | init | config | zoo | legacy`; `kopt-rs` kept as a one-release alias.
+- `kopt route`: staged extract via an embedded pcbnew helper, in-process preset run (hash-equal to `zoo run`),
+  write-back with self-check, pcbnew apply, `kicad-cli` refill, gate on new KiCad DRC errors and unrouted, DRC
+  repair rounds, `--out` / `--in-place` with backup and KiCad lock refusal.
+- KiCad discovery (flags, config, env, PATH, platform installs, nix); one strict `kopt.toml` schema
+  (`kopt config --schema`); tool paths only from trusted config sources.
+- Checks registry: drc, parity, unrouted, reload, sides, vias, moves; `kopt gate` reproduces the hand-off gate.
+- KiCad 10 IPC plugin: Route (best), Route (fast), Check, applied as one undo step.
+
+### P3: length checks and tuning, power and BOM checks
+
+- `kopt check length` with rule packs `rules/ddr3-imx6.toml` and `rules/rgmii.toml` (per-net lengths agree with the
+  reference test model to the micrometre).
+- `kopt tune`: accordions, coupled pair meanders, trombones, unzigs; KiCad-gated write-back with whole-net
+  reverts (DDR3 example: 4 -> 11 of 13 tests, 0 new DRC errors).
+- `kopt check power` (copper neck min-cut, IPC-2221 temperature rise, via ampacity) and `kopt check bom`
+  (part numbers, offline basic / extended class table, stock).
+
+### P4: power fix-ups
+
+- `kopt power rules` (IPC-2221 minimum widths per rail into a generated `.kicad_dru` block, idempotent),
+  `power widen`, `power strips` (width-violating runs to zone strips), `power pour` (pours, stitching vias, neck
+  report). Replay on a 6-layer board: 83 track-width errors -> 0, 0 new DRC errors.
+
+### P5: release engineering
+
+- **Fix:** `kopt route` now writes back against the board as extracted (KiCad uuids) instead of the canonical
+  model. A replaced merged or split collinear track used to be "ripped" under a content uuid KiCad does not know
+  and stayed on the board as stale copper. Router outputs are unchanged (equal hashes); on coldfire@half the gate
+  now passes without a repair round (KiCad unrouted 165 -> 7, was 8).
+- clippy passes without errors (default and smt builds); CI workflows (build, tests, clippy, plugin and grep-gate
+  pytest, golden KiCad E2E) and a draft-release workflow (static musl binary + plugin PCM zip).
+- Flake: `packages.kopt` (default), `kopt-smt`, `zoo-battle`; `apps.kopt`, `apps.zoo-battle`; `checks`.
+- No machine paths in code, scripts or docs (grep gates over rust/, plugins/, scripts/, bin/, docs).
+- Docs: new README, `docs/` (architecture, cli, config, benchmark, plugin), design logs under `docs/design/`.
+- The Python `route` / `place` / `run` commands (`kopt-py`) are deprecated and print a notice.

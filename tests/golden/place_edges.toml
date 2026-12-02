@@ -1,0 +1,8 @@
+# Test data for the golden placement test (KOPT_GOLDEN_PROJECT): edge-connector table of the golden project.
+[edge_footprints]
+"USB_C_Receptacle_HRO_TYPE-C-31-M-12" = { mate = [0, 1], face = "fab" }
+"RJ45_BOOMELE_RJ45-B-1x1" = { mate = [0, -1], face = "fab" }
+"HR911130A" = { mate = [0, -1], face = "fab" }
+"JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal" = { mate = [0, 1], face = 2.575 }
+"TerminalBlock_Phoenix_PT-1,5-3-3.5-H_1x03_P3.50mm_Horizontal" = { mate = [0, 1], face = 4.5 }
+"microSD_HC_Molex_104031-0811" = { mate = [0, -1], face = "crt" }

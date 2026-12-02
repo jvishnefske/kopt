@@ -1,0 +1,110 @@
+# DDR3 length / skew rules of the i.MX 6Dual/6Quad hardware development guide (IMX6DQ6SDLHDG Rev. 3, section 3.5
+# "DDR routing rules", Table 3-3 "DDR3 routing by byte group"; Table 3-2, routing by the same length, is the
+# alternative scheme and is not encoded). The values are the guide's mils.
+#
+#   Clock        DRAM_SDCLK[1:0] (+ _B)          max 2.25 in; all clock signals matched +-5 mil
+#   Addr / cmd   DRAM_A, SDBA, RAS, CAS, SDWE    Clock(min) - 200 mil <= L <= Clock(min); matched +-25 mil
+#   Byte group n DRAM_D[8n+7:8n], DQMn, SDQSn    L <= Clock(min); matched +-25 mil; DQS pair matched +-10 mil
+#   Control      DRAM_CS, SDCKE, SDODT           Clock(min) - 200 mil <= L <= Clock(min); matched +-50 mil
+#   Clock(min) = the shortest clock-group signal to the same DRAM (note 1 of the table).
+#
+# "Match +-T" is read strictly: the spread (longest - shortest) of the group is at most T. Lengths: the shortest
+# routed path from the i.MX6 ball (U1) to each DRAM ball (any other U on the net), tracks + via barrels between the
+# copper mid-planes of the stackup; stubs (termination legs) are off the path. Groups select nets by name (the
+# Freescale / OpenRex naming: DRAM_D<n>, DRAM_DQM<n>, DRAM_DQS<n>_P/N, DRAM_CLK<n>_P/N, DRAM_CS<n>_B ...); lanes
+# with no net on the board are skipped. This is the scheme of minimal/tests/test_ddr_length.py.
+#
+#   kopt check BOARD length --rules rules/ddr3-imx6.toml
+#   kopt tune BOARD --rules rules/ddr3-imx6.toml --group all --out TUNED.kicad_pcb
+
+[length]
+unit = "mil"
+from = "U1"                 # the i.MX6
+to = 'U\d+'                 # every DRAM on the net (T topologies: each branch is checked)
+
+[[length.group]]
+name = "clk"
+nets = 'DRAM_(SD)?CLK_?[01](_[PN]|_B)?'
+max = 2250
+match = 5                   # all clock signals (both pairs) +-5 mil
+pair_match = 5
+
+[[length.group]]
+name = "addr"
+nets = 'DRAM_(A\d+|SDBA\d|RAS(_B)?|CAS(_B)?|SDWE(_B)?|WE(_B)?)'
+ref = "clk"
+ref_max = 0
+ref_min = -200
+match = 25
+
+[[length.group]]
+name = "ctrl"
+nets = 'DRAM_(CS\d(_B)?|SDCKE\d|SDODT\d)'
+ref = "clk"
+ref_max = 0
+ref_min = -200
+match = 50
+
+[[length.group]]
+name = "lane0"
+nets = 'DRAM_(D([0-7])|DQM0|(SD)?DQS0(_[PN]|_B)?)'
+ref = "clk"
+ref_max = 0
+match = 25
+pair_match = 10
+
+[[length.group]]
+name = "lane1"
+nets = 'DRAM_(D([89]|1[0-5])|DQM1|(SD)?DQS1(_[PN]|_B)?)'
+ref = "clk"
+ref_max = 0
+match = 25
+pair_match = 10
+
+[[length.group]]
+name = "lane2"
+nets = 'DRAM_(D(1[6-9]|2[0-3])|DQM2|(SD)?DQS2(_[PN]|_B)?)'
+ref = "clk"
+ref_max = 0
+match = 25
+pair_match = 10
+
+[[length.group]]
+name = "lane3"
+nets = 'DRAM_(D(2[4-9]|3[01])|DQM3|(SD)?DQS3(_[PN]|_B)?)'
+ref = "clk"
+ref_max = 0
+match = 25
+pair_match = 10
+
+[[length.group]]
+name = "lane4"
+nets = 'DRAM_(D(3[2-9])|DQM4|(SD)?DQS4(_[PN]|_B)?)'
+ref = "clk"
+ref_max = 0
+match = 25
+pair_match = 10
+
+[[length.group]]
+name = "lane5"
+nets = 'DRAM_(D(4[0-7])|DQM5|(SD)?DQS5(_[PN]|_B)?)'
+ref = "clk"
+ref_max = 0
+match = 25
+pair_match = 10
+
+[[length.group]]
+name = "lane6"
+nets = 'DRAM_(D(4[89]|5[0-5])|DQM6|(SD)?DQS6(_[PN]|_B)?)'
+ref = "clk"
+ref_max = 0
+match = 25
+pair_match = 10
+
+[[length.group]]
+name = "lane7"
+nets = 'DRAM_(D(5[6-9]|6[0-3])|DQM7|(SD)?DQS7(_[PN]|_B)?)'
+ref = "clk"
+ref_max = 0
+match = 25
+pair_match = 10

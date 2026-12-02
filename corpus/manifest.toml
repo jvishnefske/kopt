@@ -1,0 +1,641 @@
+# Real boards of the router-zoo corpus. Source fields are hand-written; the [board.stats] tables are filled in by
+# `corpus/fetch.py` after conversion (layers, pads, nets, connections, routing of the original design).
+# Only public URLs; fetched anonymously (no git credentials, generic client). See corpus/README.md.
+#
+# split_family: boards of one family always land in the same split (corpus/splits.toml)
+
+[[board]]
+name = "kicad-video"
+split_family = "kicad-demo-video"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/video/video.kicad_pcb"
+licence = "CC-BY-SA-4.0 (KiCad LICENSE.README: demos/*)"
+redistributable = true
+tags = ["fpga", "sram", "qfp", "4l?"]
+status = "ok"
+stats = { layers = 4, footprints = 189, pads = 2118, nets = 371, zone_nets = 2, connections = 1458, human_vias = 808, human_length_mm = 35416.826, human_unrouted = 0, ripped_unrouted = 1345, half_unrouted = 465, features = { non_axis_zones = 2 } }
+
+[[board]]
+name = "kicad-coldfire"
+split_family = "kicad-demo-coldfire"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb"
+licence = "CC-BY-SA-4.0 (KiCad LICENSE.README: demos/*)"
+redistributable = true
+tags = ["mcu", "fpga", "qfp"]
+status = "ok"
+stats = { layers = 4, footprints = 160, pads = 825, nets = 209, zone_nets = 2, connections = 538, human_vias = 253, human_length_mm = 9412.201, human_unrouted = 0, ripped_unrouted = 478, half_unrouted = 165, features = { non_axis_zones = 2 } }
+
+[[board]]
+name = "kicad-pic-programmer"
+split_family = "kicad-demo-pic-programmer"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/pic_programmer/pic_programmer.kicad_pcb"
+licence = "CC-BY-SA-4.0 (KiCad LICENSE.README: demos/*)"
+redistributable = true
+tags = ["tht", "simple", "2l"]
+status = "ok"
+stats = { layers = 2, footprints = 63, pads = 240, nets = 34, zone_nets = 1, connections = 125, human_vias = 6, human_length_mm = 1745.703, human_unrouted = 0, ripped_unrouted = 86, half_unrouted = 35, features = { custom_pads = 2, non_axis_zones = 1 } }
+
+[[board]]
+name = "kicad-ecc83"
+split_family = "kicad-demo-ecc83"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/ecc83/ecc83-pp_v2.kicad_pcb"
+licence = "CC-BY-SA-4.0 (KiCad LICENSE.README: demos/*)"
+redistributable = true
+tags = ["tht", "analog", "simple"]
+status = "ok"
+stats = { layers = 2, footprints = 15, pads = 34, nets = 9, zone_nets = 1, connections = 20, human_vias = 0, human_length_mm = 219.089, human_unrouted = 0, ripped_unrouted = 14, half_unrouted = 5, features = { odd_angle_pads = 8 } }
+
+[[board]]
+name = "kicad-interf-u"
+split_family = "kicad-demo-interf-u"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/interf_u/interf_u.kicad_pcb"
+licence = "CC-BY-SA-4.0 (KiCad LICENSE.README: demos/*)"
+redistributable = true
+tags = ["mcu", "mixed"]
+status = "ok"
+stats = { layers = 2, footprints = 25, pads = 379, nets = 110, zone_nets = 1, connections = 200, human_vias = 84, human_length_mm = 5101.459, human_unrouted = 0, ripped_unrouted = 164, half_unrouted = 87 }
+
+[[board]]
+name = "kicad-microwave"
+split_family = "kicad-demo-microwave"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/microwave/microwave.kicad_pcb"
+licence = "CC-BY-SA-4.0 (KiCad LICENSE.README: demos/*)"
+redistributable = true
+tags = ["rf", "simple"]
+status = "ok"
+stats = { layers = 2, footprints = 4, pads = 8, nets = 0, zone_nets = 0, connections = 0, human_vias = 0, human_length_mm = 0.0, human_unrouted = 0, ripped_unrouted = 0, half_unrouted = 0 }
+
+[[board]]
+name = "kicad-cm5-minima"
+split_family = "kicad-demo-cm5-minima"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/cm5_minima/CM5_MINIMA_3.kicad_pcb"
+licence = "CERN-OHL-S-2.0 (demos/cm5_minima/LICENSE.txt)"
+redistributable = true
+tags = ["connectors", "high-speed", "usb", "pcie"]
+status = "ok"
+stats = { layers = 6, footprints = 112, pads = 619, nets = 95, zone_nets = 5, connections = 391, human_vias = 444, human_length_mm = 2785.802, human_unrouted = 0, ripped_unrouted = 208, half_unrouted = 90, features = { arcs = 200, non_axis_zones = 10, rule_areas = 1 } }
+
+[[board]]
+name = "kicad-openair-max"
+split_family = "kicad-demo-openair-max"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/openair-max/One-Air-Max.kicad_pcb"
+licence = "CC-BY-SA-4.0 (demos/openair-max/LICENSE.txt)"
+redistributable = true
+tags = ["mcu", "sensors"]
+status = "ok"
+stats = { layers = 4, footprints = 210, pads = 655, nets = 120, zone_nets = 23, connections = 492, human_vias = 410, human_length_mm = 3704.231, human_unrouted = 0, ripped_unrouted = 316, half_unrouted = 129, features = { arcs = 16, custom_pads = 12, net_tie_footprints = 2, non_axis_zones = 19, rule_areas = 3 } }
+
+[[board]]
+name = "kicad-royalblue54l"
+split_family = "kicad-demo-royalblue54l"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb"
+licence = "CERN-OHL-P-2.0 (demos/royalblue54L_feather/LICENSE)"
+redistributable = true
+tags = ["mcu", "rf", "qfn"]
+status = "ok"
+stats = { layers = 8, footprints = 71, pads = 419, nets = 69, zone_nets = 63, connections = 294, human_vias = 183, human_length_mm = 1507.142, human_unrouted = 0, ripped_unrouted = 146, half_unrouted = 76, features = { blind_vias = 183, chamfered_pads = 5, custom_pads = 39, footprint_rule_areas = 2, net_tie_footprints = 1, non_axis_zones = 265, teardrop_zones = 263 } }
+
+[[board]]
+name = "kicad-multichannel-mixer"
+split_family = "kicad-demo-multichannel-mixer"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/multichannel/multichannel_mixer.kicad_pcb"
+licence = "CC-BY-SA-4.0 (KiCad LICENSE.README: demos/*)"
+redistributable = true
+tags = ["analog", "repeated-channels"]
+status = "ok"
+stats = { layers = 2, footprints = 114, pads = 327, nets = 79, zone_nets = 2, connections = 200, human_vias = 29, human_length_mm = 1959.307, human_unrouted = 0, ripped_unrouted = 173, half_unrouted = 96, features = { rule_areas = 4 } }
+
+[[board]]
+name = "kicad-tiny-tapeout"
+split_family = "kicad-demo-tiny-tapeout"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/tiny_tapeout/tinytapeout-demo.kicad_pcb"
+licence = "CC-BY-SA-4.0 (KiCad LICENSE.README: demos/*)"
+redistributable = true
+tags = ["mcu", "connectors"]
+status = "ok"
+stats = { layers = 4, footprints = 309, pads = 757, nets = 108, zone_nets = 1, connections = 636, human_vias = 405, human_length_mm = 7743.918, human_unrouted = 1, ripped_unrouted = 353, half_unrouted = 129, features = { custom_pads = 16, locked_tracks = 12, net_tie_footprints = 9 } }
+
+[[board]]
+name = "kicad-jetson-agx-thor"
+split_family = "kicad-demo-jetson-agx-thor"
+source = "git"
+url = "https://github.com/KiCad/kicad-source-mirror"
+commit = "75499699553efd6011c1910ffa1524d0c5ce78ef"
+path = "demos/jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb"
+licence = "Apache-2.0 (demos/jetson-agx-thor-baseboard/LICENSE)"
+redistributable = true
+tags = ["high-speed", "connectors", "8l+", "huge"]
+status = "ok"
+stats = { layers = 10, footprints = 1125, pads = 4823, nets = 883, zone_nets = 44, connections = 3382, human_vias = 3235, human_length_mm = 36882.176, human_unrouted = 0, ripped_unrouted = 2946, half_unrouted = 843, features = { arcs = 2316, custom_pads = 71, footprint_rule_areas = 6, net_tie_footprints = 6, non_axis_zones = 27, odd_angle_pads = 18, rule_areas = 28 } }
+
+[[board]]
+name = "hackrf-one"
+split_family = "greatscottgadgets__hackrf"
+source = "git"
+url = "https://github.com/greatscottgadgets/hackrf"
+commit = "6166455ade2685559d2472e8ec8e178f5279bd14"
+path = "hardware/hackrf-one/hackrf-one.kicad_pcb"
+licence = "CERN-OHL-P-2.0 (hardware/hackrf-one/LICENSE)"
+redistributable = true
+tags = ["rf", "mcu", "cpld", "4l"]
+status = "ok"
+stats = { layers = 4, footprints = 437, pads = 1639, nets = 319, zone_nets = 4, connections = 1233, human_vias = 498, human_length_mm = 9046.949, human_unrouted = 0, ripped_unrouted = 954, half_unrouted = 343, features = { net_tie_footprints = 3, non_axis_zones = 3, odd_angle_pads = 191, rule_areas = 3 } }
+
+[[board]]
+name = "hackrf-operacake"
+split_family = "greatscottgadgets__hackrf"
+source = "git"
+url = "https://github.com/greatscottgadgets/hackrf"
+commit = "6166455ade2685559d2472e8ec8e178f5279bd14"
+path = "hardware/operacake/operacake.kicad_pcb"
+licence = "GPL-2.0 (repository COPYING)"
+redistributable = true
+tags = ["rf", "switches"]
+status = "ok"
+stats = { layers = 4, footprints = 152, pads = 801, nets = 63, zone_nets = 2, connections = 598, human_vias = 182, human_length_mm = 3562.099, human_unrouted = 0, ripped_unrouted = 283, half_unrouted = 92 }
+
+[[board]]
+name = "cynthion"
+split_family = "greatscottgadgets__cynthion-hardware"
+source = "git"
+url = "https://github.com/greatscottgadgets/cynthion-hardware"
+commit = "babfb2332e1cb94ea850381e27483d200ad8a1c9"
+path = "cynthion.kicad_pcb"
+licence = "CERN-OHL-P-2.0"
+redistributable = true
+tags = ["fpga", "bga", "usb", "high-speed"]
+status = "ok"
+stats = { layers = 6, footprints = 348, pads = 1457, nets = 337, zone_nets = 20, connections = 1018, human_vias = 651, human_length_mm = 4029.197, human_unrouted = 0, ripped_unrouted = 728, half_unrouted = 296, features = { arcs = 138, custom_pads = 6, footprint_rule_areas = 1, net_tie_footprints = 4, non_axis_zones = 18, rule_areas = 8 } }
+
+[[board]]
+name = "tinyfpga-bx"
+split_family = "tinyfpga__tinyfpga-bx"
+source = "git"
+url = "https://github.com/tinyfpga/TinyFPGA-BX"
+commit = "27c97a36958cb65ee7529a5410650d07b9a1a3d2"
+path = "board/TinyFPGA-BX.kicad_pcb"
+licence = "CERN-OHL-1.2"
+redistributable = true
+tags = ["fpga", "bga", "small", "4l"]
+status = "failed: convert: exit 1: KiCad 10 cannot load this board (source format version 4): Failed to load board: Expecting net name. Got ''number'' in '<board>', line 290, offset 14."
+
+[[board]]
+name = "fomu-evt"
+split_family = "im-tomu__fomu-hardware"
+source = "git"
+url = "https://github.com/im-tomu/fomu-hardware"
+commit = "9fdebede731c1d963335d65d25c7663cb934f925"
+path = "archive/evt/pcb/tomu-fpga.kicad_pcb"
+licence = "CC-BY-SA-4.0"
+redistributable = true
+tags = ["fpga", "bga", "tiny"]
+status = "ok"
+stats = { layers = 2, footprints = 62, pads = 273, nets = 43, zone_nets = 6, connections = 188, human_vias = 162, human_length_mm = 1593.207, human_unrouted = 0, ripped_unrouted = 119, half_unrouted = 39, features = { non_axis_zones = 4, odd_angle_pads = 22, rule_areas = 1, trapezoid_pads = 3 } }
+
+[[board]]
+name = "lumenpnp-mobo"
+split_family = "opulo-inc__lumenpnp"
+source = "git"
+url = "https://github.com/opulo-inc/lumenpnp"
+commit = "64cf68d5b7980f095ef11913065e7f45a1e3e447"
+path = "src/PCB/mobo/mobo.kicad_pcb"
+licence = "CERN-OHL-W-2.0 (LICENSE: hardware designs)"
+redistributable = true
+tags = ["mcu", "motor-drivers", "connectors", "power"]
+status = "ok"
+stats = { layers = 4, footprints = 399, pads = 1167, nets = 206, zone_nets = 44, connections = 875, human_vias = 1010, human_length_mm = 6994.738, human_unrouted = 0, ripped_unrouted = 462, half_unrouted = 147, features = { arcs = 6, custom_pads = 4, net_tie_footprints = 1, non_axis_zones = 82, rule_areas = 2 } }
+
+[[board]]
+name = "ulx3s"
+split_family = "emard__ulx3s"
+source = "git"
+url = "https://github.com/emard/ulx3s"
+commit = "6a92cec6b177191c5b0f80e260013a1f8ec147dd"
+path = "ulx3s.kicad_pcb"
+licence = "MIT (LICENSE.md)"
+redistributable = true
+tags = ["fpga", "bga", "sdram", "4l"]
+status = "ok"
+stats = { layers = 4, footprints = 235, pads = 1175, nets = 287, zone_nets = 5, connections = 831, human_vias = 554, human_length_mm = 8810.055, human_unrouted = 10, ripped_unrouted = 691, half_unrouted = 262, features = { non_axis_zones = 1, rule_areas = 32 } }
+
+[[board]]
+name = "orangecrab-r0.2.1"
+split_family = "gregdavill-ecp5"
+source = "git"
+url = "https://github.com/orangecrab-fpga/orangecrab-hardware"
+commit = "c511d569fe2af39467041f888bc231020f40c6ac"
+path = "hardware/orangecrab_r0.2.1/OrangeCrab.kicad_pcb"
+licence = "CERN-OHL-1.2"
+redistributable = true
+tags = ["fpga", "bga", "ddr3", "small"]
+status = "failed: state reference: timeout after 523 s (pcbnew hung or too slow; the zone filler hung on this board in a manual run)"
+
+[[board]]
+name = "butterstick-r1.0"
+split_family = "gregdavill-ecp5"
+source = "git"
+url = "https://github.com/gregdavill/ButterStick"
+commit = "0694ddfa9824a07f0c6c6981186e45f80187659c"
+path = "hardware/ButterStick_r1.0/ButterStick.kicad_pcb"
+licence = "CERN-OHL-1.2"
+redistributable = true
+tags = ["fpga", "bga", "ddr3", "6l+"]
+status = "ok"
+stats = { layers = 8, footprints = 350, pads = 1629, nets = 317, zone_nets = 26, connections = 1224, human_vias = 1163, human_length_mm = 9661.205, human_unrouted = 0, ripped_unrouted = 1099, half_unrouted = 389, features = { custom_pads = 7, locked_tracks = 102, net_tie_footprints = 1, non_axis_zones = 45, odd_angle_pads = 4 } }
+
+[[board]]
+name = "antmicro-jetson-nano-baseboard"
+split_family = "antmicro__jetson-nano-baseboard"
+source = "git"
+url = "https://github.com/antmicro/jetson-nano-baseboard"
+commit = "d8d0b2d71ab4cc4bcdb204a09f78be40d4c8cda3"
+path = "jetson-nano-baseboard.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["connectors", "high-speed", "usb", "pcie", "big"]
+status = "ok"
+stats = { layers = 8, footprints = 391, pads = 1512, nets = 340, zone_nets = 12, connections = 1022, human_vias = 794, human_length_mm = 10112.306, human_unrouted = 1, ripped_unrouted = 925, half_unrouted = 292, features = { arcs = 36, custom_pads = 4, footprint_rule_areas = 1, non_axis_zones = 16 } }
+
+[[board]]
+name = "antmicro-lpddr4-testbed"
+split_family = "antmicro__lpddr4-testbed"
+source = "git"
+url = "https://github.com/antmicro/lpddr4-testbed"
+commit = "93e67cfc3f267443d9b637073688457e8f5c1f91"
+path = "lpddr4-testbed.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["ddr", "bga", "high-speed"]
+status = "ok"
+stats = { layers = 6, footprints = 68, pads = 675, nets = 57, zone_nets = 4, connections = 344, human_vias = 248, human_length_mm = 957.242, human_unrouted = 0, ripped_unrouted = 329, half_unrouted = 50, features = { arcs = 258, non_axis_zones = 4 } }
+
+[[board]]
+name = "antmicro-hdmi-mipi-bridge"
+split_family = "antmicro__hdmi-mipi-bridge"
+source = "git"
+url = "https://github.com/antmicro/hdmi-mipi-bridge"
+commit = "6c683289a3191ee6c92cf4f9065ca9b6cb2c0784"
+path = "antmicro-hdmi-mipi-bridge-hw.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["fpga", "bga", "high-speed"]
+status = "ok"
+stats = { layers = 4, footprints = 121, pads = 514, nets = 105, zone_nets = 5, connections = 353, human_vias = 312, human_length_mm = 1544.989, human_unrouted = 0, ripped_unrouted = 304, half_unrouted = 91, features = { arcs = 324, custom_pads = 16, locked_tracks = 7, non_axis_zones = 1, rule_areas = 3 } }
+
+[[board]]
+name = "antmicro-arty-expansion"
+split_family = "antmicro__arty-expansion-board"
+source = "git"
+url = "https://github.com/antmicro/arty-expansion-board"
+commit = "715431bdda7c410146e381fa4a3a8fe375c77611"
+path = "arty-a7-expansion.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["connectors", "simple"]
+status = "ok"
+stats = { layers = 4, footprints = 125, pads = 408, nets = 96, zone_nets = 3, connections = 280, human_vias = 134, human_length_mm = 2720.956, human_unrouted = 0, ripped_unrouted = 252, half_unrouted = 68, features = { non_axis_zones = 3 } }
+
+[[board]]
+name = "antmicro-kria-k26-devboard"
+split_family = "antmicro__kria-k26-devboard"
+source = "git"
+url = "https://github.com/antmicro/kria-k26-devboard"
+commit = "9ead4dfc5b29fa9308206ccdfe013dd8f6d93b67"
+path = "kria-k26-devboard.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["connectors", "high-speed", "big"]
+status = "ok"
+stats = { layers = 8, footprints = 660, pads = 2715, nets = 456, zone_nets = 75, connections = 1877, human_vias = 1901, human_length_mm = 12176.698, human_unrouted = 0, ripped_unrouted = 1352, half_unrouted = 453, features = { arcs = 60, chamfered_pads = 1, custom_pads = 8, locked_tracks = 1, non_axis_zones = 78, odd_angle_pads = 1, rule_areas = 143 } }
+
+[[board]]
+name = "crkbd-corne-cherry"
+split_family = "foostan__crkbd"
+source = "git"
+url = "https://github.com/foostan/crkbd"
+commit = "1747b2623b018a7b5acc6d1f7e316debad96a727"
+path = "pcbs/corne-cherry/hotswap/corne-cherry.kicad_pcb"
+licence = "MIT / CC-BY-4.0 (LICENSE_MIT, LICENSE_CC)"
+redistributable = true
+tags = ["keyboard", "connector-field", "2l"]
+status = "ok"
+stats = { layers = 2, footprints = 180, pads = 664, nets = 152, zone_nets = 149, connections = 490, human_vias = 452, human_length_mm = 8352.27, human_unrouted = 0, ripped_unrouted = 450, half_unrouted = 192, features = { custom_pads = 4, non_axis_zones = 925, odd_angle_pads = 44, outline_holes = 73, rule_areas = 8, teardrop_zones = 921 } }
+
+[[board]]
+name = "castor-pollux-mainboard"
+split_family = "wntrblm__castor_and_pollux"
+source = "git"
+url = "https://github.com/wntrblm/Castor_and_Pollux"
+commit = "652b28c950ed04ca41f0d8aa98d9b1be2f310f76"
+path = "hardware/mainboard/mainboard.kicad_pcb"
+licence = "CERN-OHL-P-2.0 (LICENSE.md item 3)"
+redistributable = true
+tags = ["analog", "mcu", "tht-jacks"]
+status = "ok"
+stats = { layers = 4, footprints = 235, pads = 621, nets = 126, zone_nets = 2, connections = 443, human_vias = 358, human_length_mm = 4162.389, human_unrouted = 2, ripped_unrouted = 341, half_unrouted = 163, features = { arcs = 828, footprint_rule_areas = 7 } }
+
+[[board]]
+name = "smartknob-view-base"
+split_family = "scottbez1__smartknob"
+source = "git"
+url = "https://github.com/scottbez1/smartknob"
+commit = "4eb988399c3fda6ffd3006772856093dfe9adb86"
+path = "electronics/view_base/view_base.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["mcu", "motor-driver", "qfn"]
+status = "ok"
+stats = { layers = 2, footprints = 107, pads = 334, nets = 57, zone_nets = 3, connections = 238, human_vias = 174, human_length_mm = 2391.034, human_unrouted = 0, ripped_unrouted = 192, half_unrouted = 50, features = { custom_pads = 16, net_tie_footprints = 1, non_axis_zones = 2, odd_angle_pads = 59, outline_holes = 6, rule_areas = 2 } }
+
+[[board]]
+name = "splitflap-chainlink-driver"
+split_family = "scottbez1__splitflap"
+source = "git"
+url = "https://github.com/scottbez1/splitflap"
+commit = "87b17c531ca57b0bf10e86754e9d6b404b11a131"
+path = "electronics/chainlinkDriver/chainlinkDriver.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["drivers", "connectors", "2l"]
+status = "ok"
+stats = { layers = 2, footprints = 65, pads = 295, nets = 83, zone_nets = 2, connections = 201, human_vias = 111, human_length_mm = 2629.883, human_unrouted = 0, ripped_unrouted = 181, half_unrouted = 63 }
+
+[[board]]
+name = "glasgow-revC3"
+split_family = "glasgowembedded__glasgow"
+source = "git"
+url = "https://github.com/GlasgowEmbedded/glasgow"
+commit = "e1e5ebe3e9fb96771673b7fecd983d80587a07bb"
+path = "hardware/boards/glasgow/revC3/glasgow.kicad_pcb"
+licence = "0BSD OR Apache-2.0 (repository licence files)"
+redistributable = true
+tags = ["fpga", "bga", "usb", "level-shifters"]
+status = "ok"
+stats = { layers = 4, footprints = 272, pads = 1145, nets = 226, zone_nets = 12, connections = 879, human_vias = 416, human_length_mm = 4437.024, human_unrouted = 0, ripped_unrouted = 744, half_unrouted = 204, features = { locked_tracks = 60, non_axis_zones = 1, odd_angle_pads = 2, rule_areas = 1 } }
+
+[[board]]
+name = "vesc-bldc4"
+split_family = "vedderb__bldc-hardware"
+source = "git"
+url = "https://github.com/vedderb/bldc-hardware"
+commit = "f1c65014d0caab5d99d888fc3025377861ac6ae2"
+path = "design/BLDC_4.kicad_pcb"
+licence = "CC-BY-SA-4.0 (README)"
+redistributable = true
+tags = ["power", "motor-driver", "mcu"]
+status = "ok"
+stats = { layers = 4, footprints = 127, pads = 427, nets = 96, zone_nets = 8, connections = 308, human_vias = 187, human_length_mm = 2736.434, human_unrouted = 0, ripped_unrouted = 206, half_unrouted = 86, features = { non_axis_zones = 18, odd_angle_pads = 4 } }
+
+[[board]]
+name = "libresolar-bms-8s50-ic"
+split_family = "libresolar__bms-8s50-ic"
+source = "git"
+url = "https://github.com/LibreSolar/bms-8s50-ic"
+commit = "3904858673206ee54baeda014a3e92408ab6a3ef"
+path = "kicad/bms-8s50-ic.kicad_pcb"
+licence = "CC-BY-SA-4.0"
+redistributable = true
+tags = ["power", "bms"]
+status = "ok"
+stats = { layers = 2, footprints = 171, pads = 634, nets = 126, zone_nets = 17, connections = 459, human_vias = 275, human_length_mm = 2871.336, human_unrouted = 0, ripped_unrouted = 303, half_unrouted = 104, features = { non_axis_zones = 2 } }
+
+[[board]]
+name = "libresolar-mppt-2420-hc"
+split_family = "libresolar__mppt-2420-hc"
+source = "git"
+url = "https://github.com/LibreSolar/mppt-2420-hc"
+commit = "b1c11fee826d40b0465eae3dd58a15a336be2d7c"
+path = "kicad/mppt-2420-hc.kicad_pcb"
+licence = "CERN-OHL-W-2.0"
+redistributable = true
+tags = ["power", "dcdc", "mcu"]
+status = "ok"
+stats = { layers = 4, footprints = 172, pads = 428, nets = 94, zone_nets = 12, connections = 323, human_vias = 282, human_length_mm = 2539.703, human_unrouted = 0, ripped_unrouted = 267, half_unrouted = 95, features = { non_axis_zones = 7, odd_angle_pads = 2, rule_areas = 1 } }
+
+[[board]]
+name = "mch2022-badge"
+split_family = "badgeteam__mch2022-badge-hardware"
+source = "git"
+url = "https://github.com/badgeteam/mch2022-badge-hardware"
+commit = "9ca74d1f57c6973aa99dca3b2c3c9f96a1d95dab"
+path = "mch2022.kicad_pcb"
+licence = "CERN-OHL-P-2.0"
+redistributable = true
+tags = ["mcu", "fpga", "rf", "4l"]
+status = "ok"
+stats = { layers = 4, footprints = 235, pads = 1538, nets = 179, zone_nets = 3, connections = 603, human_vias = 521, human_length_mm = 5947.105, human_unrouted = 0, ripped_unrouted = 453, half_unrouted = 172, features = { non_axis_zones = 4, odd_angle_pads = 40, outline_holes = 5, rule_areas = 5 } }
+
+[[board]]
+name = "thunderscope-rev5.3"
+split_family = "eevengers__thunderscope"
+source = "git"
+url = "https://github.com/EEVengers/ThunderScope"
+commit = "df2b845927f9aaa0bbc296d6ddcba9503024664d"
+path = "Hardware/Thunderscope_Rev5.3/Thunderscope_Rev5.3.kicad_pcb"
+licence = "CERN-OHL-P-2.0 (Hardware/LICENSE)"
+redistributable = true
+tags = ["fpga", "bga", "analog-frontend", "pcie", "high-speed"]
+status = "ok"
+stats = { layers = 6, footprints = 1022, pads = 2877, nets = 475, zone_nets = 63, connections = 2231, human_vias = 3741, human_length_mm = 10882.256, human_unrouted = 2, ripped_unrouted = 1446, half_unrouted = 516, features = { arcs = 1220, custom_pads = 8, footprint_rule_areas = 8, non_axis_zones = 80, odd_angle_pads = 4, outline_holes = 9, padstack_modes = 2, rule_areas = 226 } }
+
+[[board]]
+name = "nrfmicro"
+split_family = "joric__nrfmicro"
+source = "git"
+url = "https://github.com/joric/nrfmicro"
+commit = "5ac390d9d133e781a46a9c9fe43880f4826422e0"
+path = "hardware/nrfmicro.kicad_pcb"
+licence = "Unlicense (public domain)"
+redistributable = true
+tags = ["mcu", "rf", "tiny", "2l"]
+status = "ok"
+stats = { layers = 2, footprints = 25, pads = 137, nets = 41, zone_nets = 0, connections = 85, human_vias = 25, human_length_mm = 548.085, human_unrouted = 0, ripped_unrouted = 85, half_unrouted = 36, features = { custom_pads = 2, rule_areas = 3 } }
+
+[[board]]
+name = "olimex-esp32-poe-revM2"
+split_family = "olimex__esp32-poe"
+source = "git"
+url = "https://github.com/OLIMEX/ESP32-POE"
+commit = "deb38a377d50eadb04ddc7118a17a5ae58b1ee53"
+path = "HARDWARE/ESP32-PoE-hardware-revision-M2/ESP32-PoE_Rev_M2.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["mcu", "ethernet", "power", "2l"]
+status = "ok"
+stats = { layers = 4, footprints = 143, pads = 590, nets = 101, zone_nets = 94, connections = 364, human_vias = 233, human_length_mm = 3672.694, human_unrouted = 1, ripped_unrouted = 270, half_unrouted = 88, features = { non_axis_zones = 615, odd_angle_pads = 2, rule_areas = 8, teardrop_zones = 608, trapezoid_pads = 10 } }
+
+[[board]]
+name = "olimex-ice40hx8k-evb-revB1"
+split_family = "olimex__ice40hx8k-evb"
+source = "git"
+url = "https://github.com/OLIMEX/iCE40HX8K-EVB"
+commit = "dba688dedb3ae08d05e81a0f56a847f155622d21"
+path = "HARDWARE/REV-B1/iCE40HX8K-EVB_Rev_B1.kicad_pcb"
+licence = "Apache-2.0"
+redistributable = true
+tags = ["fpga", "bga", "sram"]
+status = "ok"
+stats = { layers = 4, footprints = 114, pads = 711, nets = 232, zone_nets = 2, connections = 469, human_vias = 863, human_length_mm = 12776.974, human_unrouted = 0, ripped_unrouted = 393, half_unrouted = 129, features = { odd_angle_pads = 8, rule_areas = 6 } }
+
+[[board]]
+name = "olimex-rp2040-pico30"
+split_family = "olimex__rp2040-pico30"
+source = "git"
+url = "https://github.com/OLIMEX/RP2040-PICO30"
+commit = "a6937dcaca37d4b517f87f02973337e7d8501641"
+path = "HARDWARE/RP2040-PICO30_Rev_A/RP2040-PICO30_Rev_A.kicad_pcb"
+licence = "GPL-3.0"
+redistributable = true
+tags = ["mcu", "qfn", "small"]
+status = "ok"
+stats = { layers = 4, footprints = 65, pads = 296, nets = 61, zone_nets = 46, connections = 226, human_vias = 105, human_length_mm = 1744.814, human_unrouted = 0, ripped_unrouted = 124, half_unrouted = 48, features = { non_axis_zones = 150, rule_areas = 7 } }
+
+[[board]]
+name = "rex-live"
+split_family = "rex"
+source = "local"
+path = "rex.kicad_pcb"
+dir_env = "KOPT_REX_DIR"
+dir_default = "~/Documents/Kicad/imx6-openrex-kicad-port/minimal"
+project_files = ["rex.kicad_pro", "rex.kicad_dru", "kopt.toml"]
+licence = "private (owner's board): not redistributable"
+redistributable = false
+states = ["as-is"]
+note = "current live board (KiCad unrouted 53)"
+tags = ["bga-0.8", "ddr3", "6l", "tuned-on"]
+status = "ok"
+stats = { layers = 6, footprints = 495, pads = 2076, nets = 304, zone_nets = 3, connections = 1417, human_vias = 1317, human_length_mm = 8727.794, human_unrouted = 53, features = { footprint_rule_areas = 1 } }
+
+[[board]]
+name = "rex-pre-regions"
+split_family = "rex"
+source = "local"
+path = "rex.kicad_pcb.bak-20261125-2219-pre-regions"
+dir_env = "KOPT_REX_DIR"
+dir_default = "~/Documents/Kicad/imx6-openrex-kicad-port/minimal"
+project_files = ["rex.kicad_pro", "rex.kicad_dru", "kopt.toml"]
+licence = "private (owner's board): not redistributable"
+redistributable = false
+states = ["as-is"]
+note = "before the region rules (KiCad unrouted 419)"
+tags = ["bga-0.8", "ddr3", "6l", "tuned-on"]
+status = "ok"
+stats = { layers = 6, footprints = 495, pads = 2076, nets = 304, zone_nets = 3, connections = 1417, human_vias = 783, human_length_mm = 4963.032, human_unrouted = 419, features = { footprint_rule_areas = 1 } }
+
+[[board]]
+name = "rex-pre-place"
+split_family = "rex"
+source = "local"
+path = "rex.kicad_pcb.bak-20261125-0556-pre-place"
+dir_env = "KOPT_REX_DIR"
+dir_default = "~/Documents/Kicad/imx6-openrex-kicad-port/minimal"
+project_files = ["rex.kicad_pro", "rex.kicad_dru", "kopt.toml"]
+licence = "private (owner's board): not redistributable"
+redistributable = false
+states = ["as-is"]
+note = "before the placement shove"
+tags = ["bga-0.8", "ddr3", "6l", "tuned-on"]
+status = "ok"
+stats = { layers = 6, footprints = 495, pads = 2076, nets = 304, zone_nets = 3, connections = 1417, human_vias = 495, human_length_mm = 4377.781, human_unrouted = 746, features = { footprint_rule_areas = 1 } }
+
+[[board]]
+name = "rex-pre-blockers"
+split_family = "rex"
+source = "local"
+path = "rex.kicad_pcb.bak-20261125-0117-pre-blockers"
+dir_env = "KOPT_REX_DIR"
+dir_default = "~/Documents/Kicad/imx6-openrex-kicad-port/minimal"
+project_files = ["rex.kicad_pro", "rex.kicad_dru", "kopt.toml"]
+licence = "private (owner's board): not redistributable"
+redistributable = false
+states = ["as-is"]
+note = "before the blocker rounds"
+tags = ["bga-0.8", "ddr3", "6l", "tuned-on"]
+status = "ok"
+stats = { layers = 6, footprints = 495, pads = 2076, nets = 304, zone_nets = 3, connections = 1417, human_vias = 380, human_length_mm = 3044.419, human_unrouted = 930, features = { footprint_rule_areas = 1 } }
+
+[[board]]
+name = "rex-1423"
+split_family = "rex"
+source = "local"
+path = "rex.kicad_pcb.bak-20261123-1423"
+dir_env = "KOPT_REX_DIR"
+dir_default = "~/Documents/Kicad/imx6-openrex-kicad-port/minimal"
+project_files = ["rex.kicad_pro", "rex.kicad_dru", "kopt.toml"]
+licence = "private (owner's board): not redistributable"
+redistributable = false
+states = ["as-is"]
+note = "early state, 2026-11-23 14:23"
+tags = ["bga-0.8", "ddr3", "6l", "tuned-on"]
+status = "ok"
+stats = { layers = 6, footprints = 495, pads = 2076, nets = 304, zone_nets = 3, connections = 1417, human_vias = 230, human_length_mm = 1166.904, human_unrouted = 1156, features = { footprint_rule_areas = 1 } }
+
+# ---- looked at and not used ----
+[[excluded]]
+name = "kicad-stickhub"
+url = "https://github.com/KiCad/kicad-source-mirror"
+reason = "licence CC-BY-NC (demos/stickhub/LICENSE.md): non-commercial, not in the allowed set"
+
+[[excluded]]
+name = "kicad-vme-wren"
+url = "https://github.com/KiCad/kicad-source-mirror"
+reason = "size: 68 MB board; the disk budget keeps one giant demo (jetson-agx-thor)"
+
+[[excluded]]
+name = "antmicro-rdimm-ddr4-tester"
+url = "https://github.com/antmicro/rdimm-ddr4-tester"
+reason = "size: 65 MB board (antmicro/data-center-dram-tester is the same repository after a rename)"
+
+[[excluded]]
+name = "kicad-multichannel-mixer-unrouted"
+url = "https://github.com/KiCad/kicad-source-mirror"
+reason = "the unrouted copy of kicad-multichannel-mixer (duplicate; our ripped state covers it)"
+
+[[excluded]]
+name = "ardupilot-nxtpx4 / taulabs-sparky2"
+url = "https://github.com/ArduPilot/Schematics"
+reason = "no licence file in the board folders (the repository README defers to each OEM)"
+
+[[excluded]]
+name = "olimex-a64 / stmp1 / icebreaker / pinecil / openmv / crazyflie2 / mntmn-reform"
+reason = "repository not found at the guessed public URL"
+
+[[excluded]]
+name = "ubertooth, greatfet, odrive, nanovna, ploopy-classic, blackmagic-hardware, hydrabus, sdi-mipi-bridge, hadbadge2019, rbcx, nrf52840-mdk"
+reason = "no .kicad_pcb at the repository head (other CAD format, or hardware in another repository)"
+
+[[excluded]]
+name = "olimex-esp32-evb, lumenpnp ring light, machdyne-riegel, kitspace-ruler, tinytapeout tt-demo-pcb repo"
+reason = "fetched but not selected: near-duplicates of selected boards, or decorative; keeps the corpus at 40 public boards"

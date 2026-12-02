@@ -1,0 +1,42 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "org.kopt.router",
+  "name": "kopt autorouter",
+  "description": "Route the open board with the kopt CLI and apply the result as one undoable change; run kopt checks.",
+  "runtime": {
+    "type": "python",
+    "min_version": "3.9"
+  },
+  "actions": [
+    {
+      "identifier": "kopt-route-best",
+      "name": "Route (best)",
+      "description": "Route unrouted nets with kopt preset 'best' and apply as one undo step",
+      "show-button": true,
+      "scopes": ["pcb"],
+      "entrypoint": "kopt_route_best.py",
+      "icons-light": ["icons/route_best_light_24.png", "icons/route_best_light_48.png"],
+      "icons-dark": ["icons/route_best_dark_24.png", "icons/route_best_dark_48.png"]
+    },
+    {
+      "identifier": "kopt-route-fast",
+      "name": "Route (fast)",
+      "description": "Route unrouted nets with kopt preset 'fast' and apply as one undo step",
+      "show-button": true,
+      "scopes": ["pcb"],
+      "entrypoint": "kopt_route_fast.py",
+      "icons-light": ["icons/route_fast_light_24.png", "icons/route_fast_light_48.png"],
+      "icons-dark": ["icons/route_fast_dark_24.png", "icons/route_fast_dark_48.png"]
+    },
+    {
+      "identifier": "kopt-check",
+      "name": "Check",
+      "description": "Run 'kopt check all' (DRC, parity, unrouted, ...) on the open board and show the summary",
+      "show-button": true,
+      "scopes": ["pcb"],
+      "entrypoint": "kopt_check.py",
+      "icons-light": ["icons/check_light_24.png", "icons/check_light_48.png"],
+      "icons-dark": ["icons/check_dark_24.png", "icons/check_dark_48.png"]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+# RGMII source-synchronous skew (RGMII v2.0, HP 2002): per direction the data / control lines are sampled on the
+# edges of that direction's clock, so each stays within +-50 mil (1.27 mm, ~8 ps on FR-4 stripline, small against the
+# +-500 ps TskewT budget) of its own clock: TD[3:0] + TX_CTL vs TXC, RD[3:0] + RX_CTL vs RXC. The 1.5-2 ns clock
+# delay is internal to the PHY / switch (RGMII-ID); the PCB only keeps clock and data together. The i.MX6 guide has
+# no RGMII length rule; the target is the board owner's (minimal/tests/test_rgmii_length.py).
+#
+# Lengths run from the MAC ball (U1) to the PHY pin, through series resistors (22R / 33R terminations, any populated
+# R <= series_max ohm): the length is the sum of the net segments on both sides, the resistor body not counted.
+# Net names: the OpenRex naming (RGMII_TXD0..3, RGMII_TXEN, RGMII_R_TXCLK -R- RGMII_TXCLK; RGMII_RXD0..3,
+# RGMII_RXDV, RGMII_RXCLK -R- RGMII_R_RXCLK).
+#
+#   kopt check BOARD length --rules rules/rgmii.toml
+
+[length]
+unit = "mil"
+from = "U1"
+to = 'U\d+'
+series_max = 100
+
+[[length.group]]
+name = "tx"
+nets = 'RGMII_(TXD[0-3]|TXEN|TX_CTL|R_TXCLK|TXC)'
+clock = 'RGMII_(R_TXCLK|TXC)'
+clock_match = 50
+
+[[length.group]]
+name = "rx"
+nets = 'RGMII_(RXD[0-3]|RXDV|RX_CTL|RXCLK|RXC)'
+clock = 'RGMII_(RXCLK|RXC)'
+clock_match = 50

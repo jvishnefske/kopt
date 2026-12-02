@@ -1,0 +1,28 @@
+[package]
+name = "corpus-gen"
+version = "0.1.0"
+edition = "2021"
+description = "Seeded synthetic KiCad board models (kopt BoardModel JSON) for the router-zoo corpus"
+license = "MIT"
+
+[[bin]]
+name = "corpus-gen"
+path = "src/main.rs"
+
+[lib]
+name = "corpus_gen"
+path = "src/lib.rs"
+
+[dependencies]
+kopt = { package = "kopt-rs", path = "../rust" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+anyhow = "1"
+i_overlay = "1.9"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+
+[profile.test]
+opt-level = 2

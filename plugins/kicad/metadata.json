@@ -1,0 +1,37 @@
+{
+  "$schema": "https://go.kicad.org/pcm/schemas/v1",
+  "name": "kopt autorouter",
+  "description": "Rust PCB autorouter: route the open board and apply the result as one undoable change.",
+  "description_full": "Toolbar buttons 'Route (best)', 'Route (fast)' and 'Check' for the PCB editor. The plugin saves a copy of the open board, runs the kopt CLI on it (kopt route --no-apply --emit-edits / kopt check), and applies the returned rips, tracks, vias and footprint moves to the open board through the KiCad IPC API as a single undo step, then refills zones. Requires the kopt binary ($KOPT_BIN, on PATH, or bundled under plugins/bin/<os>-<arch>/) and the IPC API enabled in Preferences > Plugins.",
+  "identifier": "org.kopt.router",
+  "type": "plugin",
+  "author": {
+    "name": "John Vishnefske",
+    "contact": {
+      "web": "https://github.com/jvishnefske/kopt"
+    }
+  },
+  "license": "MIT",
+  "resources": {
+    "homepage": "https://github.com/jvishnefske/kopt"
+  },
+  "tags": [
+    "autorouter",
+    "routing",
+    "pcb"
+  ],
+  "versions": [
+    {
+      "version": "0.2.0",
+      "status": "testing",
+      "kicad_version": "10.0",
+      "runtime": "ipc"
+    }
+  ],
+  "maintainer": {
+    "name": "John Vishnefske",
+    "contact": {
+      "web": "https://github.com/jvishnefske/kopt"
+    }
+  }
+}

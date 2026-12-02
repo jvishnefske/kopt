@@ -1,0 +1,16 @@
+#!/bin/sh
+# dev: board-env python with pcbnew + THIS checkout's kopt package on the path.
+# Uses $KOPT_BOARD_PY when set (`nix develop` sets it), else the environment of the legacy Python wrapper built by
+# `nix build .#kopt-py -o result-py` (or $KOPT_RESULT pointing at such a build).
+H=$(cd "$(dirname "$0")/.." && pwd)
+if [ -z "${KOPT_BOARD_PY:-}" ]; then
+  R=${KOPT_RESULT:-$H/result-py}
+  if [ ! -x "$R/bin/kopt-py" ]; then
+    echo "$(basename "$0"): no board python: run inside 'nix develop', or 'nix build .#kopt-py -o result-py', or set KOPT_RESULT" >&2
+    exit 2
+  fi
+  eval "$(grep '^export ' "$R/bin/kopt-py")"
+fi
+export KOPT_HOME="$H"
+export PYTHONPATH="$H:${PYTHONPATH#*:}"
+exec "$KOPT_BOARD_PY" "$@"

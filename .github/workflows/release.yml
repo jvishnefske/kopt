@@ -1,0 +1,57 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: check versions match the tag
+        run: |
+          V=${GITHUB_REF_NAME#v}
+          grep -q "^version = \"$V\"" rust/Cargo.toml
+          python3 -c "import json,sys; v=json.load(open('plugins/kicad/metadata.json'))['versions'][0]['version']; sys.exit(v != '$V')"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: static binary (musl)
+        working-directory: rust
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          cargo build --release --locked --target x86_64-unknown-linux-musl --bin kopt
+          file target/x86_64-unknown-linux-musl/release/kopt
+          target/x86_64-unknown-linux-musl/release/kopt --version
+      - name: package
+        run: |
+          V=${GITHUB_REF_NAME#v}
+          N=kopt-$V-x86_64-linux-musl
+          mkdir -p dist/$N
+          cp rust/target/x86_64-unknown-linux-musl/release/kopt LICENSE README.md CHANGELOG.md dist/$N/
+          tar -C dist -czf dist/$N.tar.gz $N
+          # the KiCad plugin as a PCM zip, with the Linux binary bundled (plugins/bin/linux-x86_64/kopt)
+          mkdir -p plugins/kicad/plugins/bin/linux-x86_64
+          cp rust/target/x86_64-unknown-linux-musl/release/kopt plugins/kicad/plugins/bin/linux-x86_64/kopt
+          python3 plugins/kicad/build_pcm_zip.py
+          cp plugins/kicad/dist/kopt-kicad-*.zip dist/
+          cd dist && sha256sum $N.tar.gz kopt-kicad-*.zip > SHA256SUMS && cat SHA256SUMS
+      - name: draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/kopt-kicad-*.zip
+            dist/SHA256SUMS

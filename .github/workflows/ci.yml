@@ -1,0 +1,101 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The flake: `nix build .#kopt` runs the Rust test suite (doCheck); `nix flake check` adds the KiCad-free pytest
+  # (grep gates, plugin tests).
+  nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'rust/Cargo.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 6G
+      - name: nix build .#kopt (with tests)
+        run: nix build .#kopt -L
+      - name: nix flake check
+        run: nix flake check -L
+
+  # cargo test / clippy, default features and `--features smt` (Z3), in the flake's smt dev shell
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        features: ["", "smt"]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-smt-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          restore-prefixes-first-match: nix-smt-${{ runner.os }}-
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: ${{ matrix.features || 'default' }}
+      - name: cargo test
+        run: nix develop ..#smt -c cargo test --release ${{ matrix.features && format('--features {0}', matrix.features) || '' }}
+      # deny-level lints (correctness) fail the build; style / complexity warnings are reported only
+      - name: cargo clippy
+        run: nix develop ..#smt -c cargo clippy --all-targets ${{ matrix.features && format('--features {0}', matrix.features) || '' }} -- -D clippy::correctness
+      # `cargo fmt --check` is not run: the tree is not rustfmt-formatted yet (a separate reformat change)
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - name: plugin tests, grep gates, kopt-py deprecation
+        run: python -m pytest -q -p no:cacheprovider plugins/kicad/tests tests/test_grep_gate.py tests/test_cli_deprecation.py
+
+  # Golden E2E: KiCad 10 (the flake's pinned kicad-small) + `kopt route --preset fast` on the redistributable
+  # fixture boards of tests/golden/boards/; KiCad unrouted <= tests/golden/baseline.json, 0 new DRC errors.
+  golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-golden-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'rust/Cargo.lock') }}
+          restore-prefixes-first-match: nix-golden-${{ runner.os }}-
+          gc-max-store-size-linux: 8G
+      - name: build kopt
+        run: nix build .#kopt -L -o result
+      - name: golden routes
+        run: nix develop -c python3 tests/golden/run_golden.py --kopt "$PWD/result/bin/kopt" --work "$RUNNER_TEMP/golden"
+      - name: keep the routed boards on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-work
+          path: ${{ runner.temp }}/golden
+          retention-days: 7

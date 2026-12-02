@@ -1,0 +1,34 @@
+# Generic fixture of the Python tests (test_bus_route.py): edge footprints, side rule, one bus, length groups.
+# Board specifics live in a config like this one, never in kopt/.
+
+[edge_footprints]
+"USB_C_Receptacle_Example" = { mate = [0, 1], face = "fab" }
+"RJ45_Example" = { mate = [0, -1], face = "fab" }
+"JST_SH_Example_1x04_P1.00mm_Horizontal" = { mate = [0, 1], face = 2.575 }
+
+[side]
+rule = "top-only"
+bottom_allow = "U1|U2"
+
+[bus.ddr]
+nets = ".*DRAM_.*"
+exclude = ".*(VREF|ZQ).*"
+ends = ["U1", "U2"]
+layers = ["B.Cu", "In1.Cu", "In4.Cu"]
+gap_layers = ["In1.Cu", "In4.Cu"]
+keep_layers = ["F.Cu"]
+step = 0.1
+band_steps = 5
+field_width = 0.076
+max_vias = 2
+window = 2.0
+pair_max_dx = 3
+order = "solo"
+escape = { layer = "B.Cu", max_total = 3.0, max_outside = 1.5 }
+
+[length_groups.lane0]
+nets = ".*DRAM_(D[0-7]|DQM0|DQS0_[PN])"
+ref = ".*DRAM_DQS0_P"
+tol_mm = 0.635
+a = "U1"
+b = "U2"

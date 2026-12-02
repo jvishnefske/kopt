@@ -1,0 +1,78 @@
+# Corpus splits. The unit is a *family*: for real boards `split_family` from manifest.toml (all revisions / sibling
+# boards of one design and one designer style stay together), for synthetic boards the suite group
+# `<family>-<label>` (all seeds and pre-routed variants of one parameter set stay together). So no near-duplicate
+# straddles two splits.
+#
+#   train       implementer agents may look at, tune on and test with these
+#   validation  arena only (ranking during development); implementers are not shown the boards
+#   heldout     arena only, used once per generation; never shown to implementer agents (corpus/cache/heldout/)
+#
+# rex is in train: it has been tuned on for weeks.
+# Target ~50 / 25 / 25 by board count; every synthetic generator family appears in every split.
+
+[real]
+train = [
+  "rex",
+  "kicad-demo-video", "kicad-demo-pic-programmer", "kicad-demo-ecc83", "kicad-demo-coldfire",
+  "kicad-demo-multichannel-mixer",
+  "greatscottgadgets__hackrf",
+  "emard__ulx3s",
+  "antmicro__lpddr4-testbed", "antmicro__arty-expansion-board",
+  "foostan__crkbd",
+  "scottbez1__smartknob",
+  "vedderb__bldc-hardware",
+  "olimex__esp32-poe",
+  "joric__nrfmicro",
+  "glasgowembedded__glasgow",
+]
+validation = [
+  "kicad-demo-tiny-tapeout",
+  "libresolar__bms-8s50-ic",
+  "tinyfpga__tinyfpga-bx",
+  "antmicro__hdmi-mipi-bridge",
+  "kicad-demo-cm5-minima", "kicad-demo-microwave", "kicad-demo-interf-u",
+  "wntrblm__castor_and_pollux",
+  "libresolar__mppt-2420-hc",
+  "olimex__ice40hx8k-evb",
+  "badgeteam__mch2022-badge-hardware",
+]
+heldout = [
+  "gregdavill-ecp5",
+  "greatscottgadgets__cynthion-hardware",
+  "antmicro__jetson-nano-baseboard", "antmicro__kria-k26-devboard",
+  "eevengers__thunderscope",
+  "im-tomu__fomu-hardware",
+  "opulo-inc__lumenpnp",
+  "scottbez1__splitflap",
+  "olimex__rp2040-pico30",
+  "kicad-demo-royalblue54l", "kicad-demo-openair-max", "kicad-demo-jetson-agx-thor",
+]
+
+[synthetic]
+train = [
+  "bga-p1.0-n8-l4", "bga-p0.8-n12-l6-far", "bga-p0.5-n12-l6",
+  "ring-qfn32-p0.5-l2",
+  "bus-n8-bend-l2",
+  "rent-p15-r0.5-l2", "rent-p40-r0.6-l4",
+  "lattice-w15-n15-l2", "lattice-w30-n60-l2",
+  "conn-hdr10x2-l2", "conn-flyby2-l6",
+  "power-ics4-l4",
+]
+validation = [
+  "bga-p0.8-n10-l4-noplane", "bga-p0.4-n10-l4",
+  "ring-qfp64-p0.5-l2", "ring-soic16-l2",
+  "bus-n16-bend-l4", "bus-n12-straight-l2",
+  "rent-p30-r0.75-l2-tht",
+  "lattice-w40-n150-l4",
+  "conn-fpc30-l2",
+  "power-ics9-l4-split",
+]
+heldout = [
+  "bga-p0.8-n16-l6-same-rnd", "bga-p1.0-n20-l8-far", "bga-p0.65-n14-l8",
+  "ring-qfn40-p0.4-l4-fpc", "ring-qfp80-p0.65-l4-direct",
+  "bus-n24-bend-l4",
+  "rent-p80-r0.7-l6",
+  "lattice-w60-n400-l6",
+  "conn-hdr12x3-l4-scr", "conn-flyby4-l8",
+  "power-ics16-l6-sig",
+]

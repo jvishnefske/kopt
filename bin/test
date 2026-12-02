@@ -1,0 +1,8 @@
+#!/bin/sh
+# run the test suites in both envs: board env (pcbnew) and solver env (ortools)
+H=$(cd "$(dirname "$0")/.." && pwd)
+export KOPT_HOME="$H"
+eval "$(sed -n '2,7p' "$H/result/bin/kopt")"
+cd "$H"
+"$KOPT_BOARD_PY" -m pytest -q -p no:cacheprovider tests "$@" || exit 1
+PYTHONPATH="$H" "$KOPT_SOLVER_PY" -m pytest -q -p no:cacheprovider tests/test_core.py $(ls tests/test_solver_*.py 2>/dev/null) "$@"
