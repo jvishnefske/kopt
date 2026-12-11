@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::geom::{dist, P};
 use crate::model::{Footprint, Model, Track};
 use crate::obstacles::{pad_items, track_shape, Item};
-use crate::placement::{item_box, items_clash, on_pad, posed, posed_points, reach, stable, track_item, PlaceParams, Pose, World};
+use crate::placement::{item_box, items_clash, on_pad, posed, posed_points, reach, stable, track_item, PlaceParams, Placed, Pose, World};
 use crate::rules::Rules;
 use crate::zoo::canon::track_uuid;
 use crate::zoo::registry::Registry;
@@ -151,7 +151,7 @@ impl<'a> Eng<'a> {
     fn accept(&mut self, i: usize, pose: Pose) -> bool {
         let f = posed(&self.w.f0[i], pose, &self.w.cu);
         let its = self.w.items_of(&f);
-        let (ok, work) = self.w.legal(i, &f, &its, &self.cur, &self.items, &self.bx, self.rules);
+        let (ok, work) = self.w.legal(i, &f, &its, &Placed { cur: &self.cur, items: &self.items, bx: &self.bx }, self.rules);
         self.ctx.budget.spend(work);
         if !ok {
             self.refused[0] += 1;
@@ -379,7 +379,7 @@ fn band_once(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str, hold: &BTreeSet<
     // a part that the stage holds (but `World` would let move) is checked as a moving part, and never moves
     for i in 0..n {
         if e.tryable[i] {
-            let (ok, work) = e.w.legal(i, &e.cur[i], &e.items[i], &e.cur, &e.items, &e.bx, &rules);
+            let (ok, work) = e.w.legal(i, &e.cur[i], &e.items[i], &Placed { cur: &e.cur, items: &e.items, bx: &e.bx }, &rules);
             ctx.budget.spend(work);
             e.tryable[i] = ok;
         }

@@ -107,7 +107,7 @@ pub struct Pose {
 
 impl Pose {
     pub fn is_start(&self) -> bool {
-        self.d == (0.0, 0.0) && self.k % 4 == 0
+        self.d == (0.0, 0.0) && self.k.is_multiple_of(4)
     }
     pub fn dist(&self) -> f64 {
         self.d.0.hypot(self.d.1)
@@ -154,7 +154,7 @@ pub fn stable(v: f64) -> f64 {
 
 /// The move that puts `f0` at `pose` (at coordinates the writer keeps: `stable`).
 pub fn move_of(f0: &Footprint, pose: Pose) -> Move {
-    Move { reference: f0.reference.clone(), x: stable(f0.x + pose.d.0), y: stable(f0.y + pose.d.1), rot: if pose.k % 4 == 0 { f0.rot } else { norm_rot(f0.rot + 90.0 * f64::from(pose.k % 4)) }, side: f0.side.clone() }
+    Move { reference: f0.reference.clone(), x: stable(f0.x + pose.d.0), y: stable(f0.y + pose.d.1), rot: if pose.k.is_multiple_of(4) { f0.rot } else { norm_rot(f0.rot + 90.0 * f64::from(pose.k % 4)) }, side: f0.side.clone() }
 }
 
 /// `f0` at `pose`, moved exactly as `Model::apply` moves it (nanometre truncation included).
@@ -333,6 +333,14 @@ pub struct World {
     pub detected: loops::Detected,
 }
 
+/// Where the footprints are during a search: the footprints, their pad items and their boxes, by index.
+#[derive(Clone, Copy)]
+pub struct Placed<'a> {
+    pub cur: &'a [Footprint],
+    pub items: &'a [Vec<Item>],
+    pub bx: &'a [Bx],
+}
+
 impl World {
     /// `tolerate(track)`: tracks that do not hold the footprint whose pad they touch (they are then left out of the
     /// static obstacles when `dynamic(track index)` says so: the stage moves them itself).
@@ -372,10 +380,11 @@ impl World {
         f.pads.iter().flat_map(|p| pad_items(f, p, &self.cu)).filter(|it| it.layer.is_some()).collect()
     }
 
-    /// Exact legality of footprint `i` as `f` (pad items `its`) with the other footprints as `cur` (their pad
-    /// items `items`, their boxes `bx`): `spread-place`'s check against everything, plus the courtyard wholly
-    /// inside the detected perimeter (no side across a cutout). Returns the work done (budget units).
-    pub fn legal(&self, i: usize, f: &Footprint, its: &[Item], cur: &[Footprint], items: &[Vec<Item>], bx: &[Bx], rules: &Rules) -> (bool, u64) {
+    /// Exact legality of footprint `i` as `f` (pad items `its`) with the other footprints where `at` has them:
+    /// `spread-place`'s check against everything, plus the courtyard wholly inside the detected perimeter (no
+    /// side across a cutout). Returns the work done (budget units).
+    pub fn legal(&self, i: usize, f: &Footprint, its: &[Item], at: &Placed, rules: &Rules) -> (bool, u64) {
+        let Placed { cur, items, bx } = *at;
         let rings = courtyard_rings(f);
         let work = std::cell::Cell::new(4 + 2 * its.len() as u64 + (cur.len() / 8) as u64);
         if !rings.iter().all(|r| self.per.contains_ring(r, TOL)) {
@@ -392,7 +401,7 @@ impl World {
     /// segment), `d` itself for any other part; None when the part may not go there.
     pub fn edge_move(&self, i: usize, pose: Pose) -> Option<Pose> {
         let Some(e) = self.edge.get(&i) else { return Some(pose) };
-        if pose.k % 4 != 0 {
+        if !pose.k.is_multiple_of(4) {
             return None;
         }
         let d = e.slide(pose.d);

@@ -36,7 +36,7 @@ use std::collections::BTreeSet;
 use crate::geom::P;
 use crate::model::Footprint;
 use crate::obstacles::Item;
-use crate::placement::{halo_pen, move_of, posed, posed_box, posed_points, reach, PlaceParams, Pose, World};
+use crate::placement::{halo_pen, move_of, posed, posed_box, posed_points, reach, PlaceParams, Placed, Pose, World};
 use crate::route::general::Edits;
 use crate::rules::Rules;
 use crate::zoo::registry::Registry;
@@ -192,7 +192,7 @@ impl<'a> Eng<'a> {
     fn accept(&mut self, i: usize, pose: Pose) -> bool {
         let f = posed(&self.w.f0[i], pose, &self.w.cu);
         let its = self.w.items_of(&f);
-        let (ok, work) = self.w.legal(i, &f, &its, &self.cur, &self.items, &self.bx, self.rules);
+        let (ok, work) = self.w.legal(i, &f, &its, &Placed { cur: &self.cur, items: &self.items, bx: &self.bx }, self.rules);
         self.ctx.budget.spend(work);
         if ok {
             self.bx[i] = fp_box(&f, &self.w.cu);
@@ -445,7 +445,7 @@ fn search(b: &Board, ctx: &Ctx, p: &PlaceParams, rules: &Rules, frozen: &BTreeSe
     // a footprint moves only from a legal place
     for i in 0..n {
         if e.tryable[i] {
-            let (ok, work) = e.w.legal(i, &e.cur[i], &e.items[i], &e.cur, &e.items, &e.bx, rules);
+            let (ok, work) = e.w.legal(i, &e.cur[i], &e.items[i], &Placed { cur: &e.cur, items: &e.items, bx: &e.bx }, rules);
             ctx.budget.spend(work);
             e.tryable[i] = ok;
         }

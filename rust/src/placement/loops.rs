@@ -806,7 +806,9 @@ fn r3(v: f64) -> f64 {
 pub fn report(d: &Detected, at: &Model, p: &LoopParams) -> Value {
     let pos = |n: &Node| node_xy(at, n);
     let mut rows = vec![];
-    let mut by: BTreeMap<&str, (usize, f64, f64, String, f64, f64, f64)> = BTreeMap::new();
+    // per class: loops, total length, worst length, its name, total area, worst area, cost
+    type Sum = (usize, f64, f64, String, f64, f64, f64);
+    let mut by: BTreeMap<&str, Sum> = BTreeMap::new();
     let (mut tl, mut ta, mut tc) = (0.0, 0.0, 0.0);
     for l in &d.loops {
         let ms = l.measure(&pos, p.area_weight);

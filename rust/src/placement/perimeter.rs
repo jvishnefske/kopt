@@ -291,7 +291,7 @@ fn nest(mut rings: Vec<Vec<P>>) -> Vec<PolyH> {
     let parents: Vec<Vec<usize>> = (0..n).map(|i| (0..n).filter(|&j| j != i && poly_area(&rings[j]) > poly_area(&rings[i]) && point_in_poly(rings[i][0], &rings[j])).collect()).collect();
     let mut polys: Vec<(usize, PolyH)> = vec![];
     for i in 0..n {
-        if parents[i].len() % 2 == 0 {
+        if parents[i].len().is_multiple_of(2) {
             polys.push((i, PolyH { outer: rings[i].clone(), holes: vec![] }));
         }
     }
@@ -854,7 +854,7 @@ mod tests {
         assert!(Perimeter::default().nearest_edge((0.0, 0.0)).is_none());
     }
 
-    fn fp(r: &str, lib: &str, x: f64, y: f64, w: f64, h: f64, rot: f64, drill: f64) -> serde_json::Value {
+    fn fp(r: &str, lib: &str, (x, y): P, (w, h): P, rot: f64, drill: f64) -> serde_json::Value {
         json!({"ref": r, "lib_id": lib, "x": x, "y": y, "rot": rot, "side": "F", "bbox": [x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0],
                "courtyard": [{"outer": [[x - w / 2.0, y - h / 2.0], [x + w / 2.0, y - h / 2.0], [x + w / 2.0, y + h / 2.0], [x - w / 2.0, y + h / 2.0]]}],
                "pads": [{"num": "1", "net": "A", "x": x, "y": y, "w": 0.5, "h": 0.5, "layers": ["F.Cu"], "drill": drill}]})
@@ -874,11 +874,11 @@ mod tests {
         let shapes = rect_lines(0.0, 0.0, 50.0, 30.0);
         let m = model(
             vec![
-                fp("J1", "Conn:USB_C_Receptacle_X", 25.0, 27.5, 9.0, 7.0, 0.0, 0.0), // overhangs the south edge by 1 mm
-                fp("J2", "Conn:PinHeader", 3.0, 15.0, 5.0, 10.0, 0.0, 1.0),          // 0.5 mm from the west edge, through-hole
-                fp("J3", "Conn:PinHeader", 25.0, 10.0, 5.0, 5.0, 0.0, 1.0),          // mid-board: not an edge part
-                fp("R1", "R:R_0402", 49.0, 5.0, 1.0, 0.5, 0.0, 0.0),                 // at the edge, not a connector
-                fp("U9", "Conn:RJ45_Thing", 45.0, 3.0, 8.0, 6.0, 180.0, 0.0),        // named by the table, wrong way round
+                fp("J1", "Conn:USB_C_Receptacle_X", (25.0, 27.5), (9.0, 7.0), 0.0, 0.0), // overhangs the south edge by 1 mm
+                fp("J2", "Conn:PinHeader", (3.0, 15.0), (5.0, 10.0), 0.0, 1.0),          // 0.5 mm from the west edge, through-hole
+                fp("J3", "Conn:PinHeader", (25.0, 10.0), (5.0, 5.0), 0.0, 1.0),          // mid-board: not an edge part
+                fp("R1", "R:R_0402", (49.0, 5.0), (1.0, 0.5), 0.0, 0.0),                 // at the edge, not a connector
+                fp("U9", "Conn:RJ45_Thing", (45.0, 3.0), (8.0, 6.0), 180.0, 0.0),        // named by the table, wrong way round
             ],
             &shapes,
             true,
@@ -916,7 +916,7 @@ mod tests {
     #[test]
     fn usage_and_fallbacks() {
         let shapes = rect_lines(0.0, 0.0, 50.0, 30.0);
-        let mut fps = vec![fp("U1", "x", 10.0, 10.0, 10.0, 10.0, 0.0, 0.0), fp("U2", "x", 30.0, 20.0, 10.0, 5.0, 0.0, 0.0)];
+        let mut fps = vec![fp("U1", "x", (10.0, 10.0), (10.0, 10.0), 0.0, 0.0), fp("U2", "x", (30.0, 20.0), (10.0, 5.0), 0.0, 0.0)];
         fps[1]["side"] = json!("B");
         let m = model(fps.clone(), &shapes, true);
         let per = Perimeter::detect(&m, DEFAULT_GAP);
