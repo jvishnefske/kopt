@@ -599,10 +599,32 @@ pub fn edge_parts(m: &Model, per: &Perimeter, p: &EdgeParams) -> Vec<EdgePart> {
                 }
             }
         }
-        let Some((d_in, edge)) = best else { continue };
+        let Some((d_in, mut edge)) = best else { continue };
+        // a body that reaches beyond the board sits on the edge it crosses: the one nearest to its farthest point
+        // outside (not the one nearest to a corner that is still inside, which can be a side edge)
+        let mut far: Option<(f64, (P, P))> = None;
+        for &q in pts.iter().filter(|&&q| !per.contains_point(q)) {
+            let mut near: Option<(f64, (P, P))> = None;
+            for &(a, b) in &outer {
+                let d = pseg(q, a, b);
+                if near.map(|x| d < x.0 - 1e-12).unwrap_or(true) {
+                    near = Some((d, (a, b)));
+                }
+            }
+            if let Some(nq) = near {
+                if far.map(|x| nq.0 > x.0 + 1e-12).unwrap_or(true) {
+                    far = Some(nq);
+                }
+            }
+        }
+        let gap = match far {
+            Some((d, e)) if d > 1e-9 => {
+                edge = e;
+                -d
+            }
+            _ => d_in,
+        };
         let normal = per.outward(edge.0, edge.1);
-        let beyond = pts.iter().filter(|&&q| !per.contains_point(q)).map(|&q| (q.0 - edge.0 .0) * normal.0 + (q.1 - edge.0 .1) * normal.1).fold(0.0, f64::max);
-        let gap = if beyond > 1e-9 { -beyond } else { d_in };
         if gap > p.edge_margin {
             continue;
         }
@@ -879,6 +901,7 @@ mod tests {
                 fp("J3", "Conn:PinHeader", (25.0, 10.0), (5.0, 5.0), 0.0, 1.0),          // mid-board: not an edge part
                 fp("R1", "R:R_0402", (49.0, 5.0), (1.0, 0.5), 0.0, 0.0),                 // at the edge, not a connector
                 fp("U9", "Conn:RJ45_Thing", (45.0, 3.0), (8.0, 6.0), 180.0, 0.0),        // named by the table, wrong way round
+                fp("J8", "Conn:Wide", (25.0, 27.0), (46.0, 12.0), 0.0, 1.0),             // 3 mm over the south edge; its inside corners are only 2 mm from the side edges
             ],
             &shapes,
             true,
@@ -891,7 +914,9 @@ mod tests {
         assert_eq!(per.source, "edge-shapes");
         let parts = edge_parts(&m, &per, &ep);
         let by: std::collections::BTreeMap<&str, &EdgePart> = parts.iter().map(|e| (e.reference.as_str(), e)).collect();
-        assert_eq!(by.keys().cloned().collect::<Vec<_>>(), ["J1", "J2", "U9"]);
+        assert_eq!(by.keys().cloned().collect::<Vec<_>>(), ["J1", "J2", "J8", "U9"]);
+        assert_eq!(by["J8"].side, "S");
+        assert!((by["J8"].gap + 3.0).abs() < 1e-9, "overhang {}", by["J8"].gap);
         let j1 = by["J1"];
         assert_eq!((j1.source, j1.side, j1.faces_out, j1.through_hole), ("table", "S", Some(true), false));
         assert!((j1.gap + 1.0).abs() < 1e-9, "overhang {}", j1.gap);
