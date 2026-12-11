@@ -1,6 +1,7 @@
 //! Post stages that improve the tie-breakers of the ranking (`vias, skew, bends, length`) on an already routed
 //! board without ever making connectivity worse: `via-min`, `straighten`, `skew-tune`, `polish` (all three to a
-//! fixpoint), `polish-all` (also the copper of the input board), and the flow `incumbent-v2-polish`.
+//! fixpoint), `polish-all` (also the copper of the input board), `rubber-band` (taut any-angle string pulling;
+//! `kopt route --rubber-band`), and the flow `incumbent-v2-polish`.
 //!
 //! ## Transactions
 //!
@@ -42,6 +43,14 @@
 //!   with a detour ratio above 1.25 is also re-routed by the maze without vias; dangling chains are removed.
 //!   Corner cutting (a 90 degree corner into two 45 degree ones) is not a move: the scorer counts each joint as a
 //!   bend, so it always ranks worse.
+//! * `rubber-band` (only in the stage of that name): the chains are pulled taut like a rubber band held at its
+//!   stops (pads, vias, junctions, width changes), any angle allowed: (a) straight shortcuts between vertices i < j
+//!   of a chain, farthest j first; (b) a vertex slides toward the chord of its two neighbours by t = 1, 1/2, 1/4, 1/8
+//!   of the way (the length of the two tracks is convex along the slide, so every step shortens them; t = 1 makes
+//!   the joint straight and removes a bend). Both are ordinary transactions: kept only when legal (clearances,
+//!   edge, keepouts), not finer in connectivity, without an acute joint, and lexicographically better, so a slide
+//!   that would add a bend or skew is refused. Repeats per net until nothing is accepted. The stops never move, so
+//!   the copper still lands where it did.
 //!
 //! Budget: one unit per item examined (legality checks, connectivity, metrics), maze expansions as `Maze::search`,
 //! the obstacle rebuild of each round as `cost_units`. Deterministic: ordered maps only, no threads of its own.
@@ -72,6 +81,8 @@ pub struct PostOpt {
     pub maze: bool,
     pub skew: bool,
     pub straighten: bool,
+    /// taut any-angle string pulling of the chains (`rubber-band`)
+    pub rubber_band: bool,
     /// also change unlocked copper of the input board (default: only copper made by zoo stages)
     pub all_copper: bool,
     pub max_rounds: usize,
@@ -79,7 +90,7 @@ pub struct PostOpt {
 
 impl PostOpt {
     fn base(name: &str) -> PostOpt {
-        PostOpt { name: name.into(), vias: false, maze: true, skew: false, straighten: false, all_copper: false, max_rounds: 10 }
+        PostOpt { name: name.into(), vias: false, maze: true, skew: false, straighten: false, rubber_band: false, all_copper: false, max_rounds: 10 }
     }
     pub fn via_min() -> PostOpt {
         PostOpt { vias: true, ..Self::base("via-min") }
@@ -92,6 +103,9 @@ impl PostOpt {
     }
     pub fn polish() -> PostOpt {
         PostOpt { vias: true, skew: true, straighten: true, ..Self::base("polish") }
+    }
+    pub fn rubber_band() -> PostOpt {
+        PostOpt { rubber_band: true, max_rounds: 16, ..Self::base("rubber-band") }
     }
     pub fn polish_all() -> PostOpt {
         PostOpt { all_copper: true, ..Self::polish() }.named("polish-all")
@@ -132,6 +146,7 @@ pub fn register(r: &mut Registry) {
     r.stage(PostOpt::straighten(), "post: 45-degree shortcuts of track chains, detour re-route, dangling chain removal (new copper only)");
     r.stage(PostOpt::skew_tune(), "post: shorten the longer member of the worst diff pair, bumps on the shorter one (new copper only)");
     r.stage(PostOpt::polish(), "post: via-min, skew-tune, straighten to a fixpoint (lexicographic transactions, new copper only)");
+    r.stage(PostOpt::rubber_band(), "post: rubber band, taut any-angle string pulling of track chains between their stops (shortcuts, vertex slides), clearances kept (new copper only)");
     r.stage(PostOpt::polish_all(), "post: polish that may also change unlocked copper of the input board");
     #[cfg(feature = "zoo-research")]
     r.algo(incumbent_polish(), "incumbent-v2 (90 % of the budget, same seed) then polish with the rest");
@@ -407,6 +422,17 @@ struct Eng<'a> {
     reserve: u64,
     /// (net, move, position key) tried and failed this round
     failed: BTreeSet<(String, &'static str, i64, i64, i64)>,
+}
+
+/// the point of segment a-b closest to p
+fn closest_on_seg(p: P, a: P, b: P) -> P {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    if l2 < 1e-18 {
+        return a;
+    }
+    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0);
+    (a.0 + t * dx, a.1 + t * dy)
 }
 
 fn is_through(v: &Via, layers: &[String]) -> bool {
@@ -1138,6 +1164,80 @@ impl<'a> Eng<'a> {
         }
     }
 
+    // -------------------------------------------------------------------------------------------- rubber band
+
+    /// pull every chain of `net` taut (module doc, `rubber-band`)
+    fn rubber_band_net(&mut self, net: &str) {
+        const JMAX: usize = 32;
+        const TS: [f64; 4] = [1.0, 0.5, 0.25, 0.125];
+        let mut guard = 0;
+        'again: loop {
+            guard += 1;
+            if guard > 8 * self.nets[net].t.len() + 16 || !self.live() {
+                return;
+            }
+            let nc = self.nets[net].clone();
+            let chains = self.chains(net, &nc);
+            let mk = |a: P, b: P, ch: &Chain| Tr { a, b, l: ch.l, w: ch.w, mid: None, orig: None, fixed: false };
+            for ch in &chains {
+                let k = ch.tr.len();
+                if k < 2 {
+                    continue;
+                }
+                let last = knm(ch.pts[k]);
+                // (a) straight shortcuts, farthest first
+                for i in 0..k - 1 {
+                    let pk = knm(ch.pts[i]);
+                    let key = (net.to_string(), "rb-shortcut", pk.0, pk.1, last.0.wrapping_mul(31).wrapping_add(last.1));
+                    if self.failed.contains(&key) {
+                        continue;
+                    }
+                    for j in (i + 2..=(i + JMAX).min(k)).rev() {
+                        if !self.live() {
+                            return;
+                        }
+                        let (a, b) = (ch.pts[i], ch.pts[j]);
+                        if dist(a, b) <= 1e-9 {
+                            continue;
+                        }
+                        let c = Cand { rm_t: ch.tr[i..j].to_vec(), add_t: vec![mk(a, b, ch)], ..Default::default() };
+                        if self.commit(net, c, "rb-shortcut") {
+                            continue 'again;
+                        }
+                    }
+                    self.failed.insert(key);
+                }
+                // (b) vertex slides toward the chord of the neighbours
+                for i in 1..k {
+                    let (p0, p, p1) = (ch.pts[i - 1], ch.pts[i], ch.pts[i + 1]);
+                    let pk = knm(p);
+                    let key = (net.to_string(), "rb-slide", pk.0, pk.1, ch.l as i64);
+                    if self.failed.contains(&key) {
+                        continue;
+                    }
+                    let q = closest_on_seg(p, p0, p1);
+                    if dist(p, q) > 1e-4 {
+                        for t in TS {
+                            if !self.live() {
+                                return;
+                            }
+                            let np = snap_pt((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+                            if knm(np) == pk || dist(np, p0) <= 1e-9 || dist(np, p1) <= 1e-9 {
+                                continue;
+                            }
+                            let c = Cand { rm_t: vec![ch.tr[i - 1], ch.tr[i]], add_t: vec![mk(p0, np, ch), mk(np, p1, ch)], ..Default::default() };
+                            if self.commit(net, c, "rb-slide") {
+                                continue 'again;
+                            }
+                        }
+                    }
+                    self.failed.insert(key);
+                }
+            }
+            return;
+        }
+    }
+
     // -------------------------------------------------------------------------------------------- skew
 
     fn worst_pair(&self) -> Option<(String, String, f64)> {
@@ -1271,6 +1371,14 @@ impl PostOpt {
                     break;
                 }
                 e.straighten_net(n);
+            }
+        }
+        if self.rubber_band {
+            for n in &nets {
+                if !e.live() {
+                    break;
+                }
+                e.rubber_band_net(n);
             }
         }
         let acc: u64 = e.cnt.accepted.values().sum::<u64>() - acc0;
@@ -1471,6 +1579,83 @@ mod tests {
         assert_eq!(s1.unrouted, 0);
         assert!(s1.bends < s0.bends, "bends {} -> {}", s0.bends, s1.bends);
         assert!(s1.length < s0.length);
+    }
+
+    /// SIG1 of `two_nets` routed around an L-shaped detour through y = 12 and y = 14
+    fn detour_net() -> Model {
+        let mut m = fixtures::two_nets();
+        m.tracks = tracks(json!([
+            {"net": "SIG1", "layer": "F.Cu", "a": [10.825, 10.0], "b": [12.0, 11.175], "w": 0.2},
+            {"net": "SIG1", "layer": "F.Cu", "a": [12.0, 11.175], "b": [12.0, 14.0], "w": 0.2},
+            {"net": "SIG1", "layer": "F.Cu", "a": [12.0, 14.0], "b": [17.0, 14.0], "w": 0.2},
+            {"net": "SIG1", "layer": "F.Cu", "a": [17.0, 14.0], "b": [17.0, 12.0], "w": 0.2},
+            {"net": "SIG1", "layer": "F.Cu", "a": [17.0, 12.0], "b": [19.175, 10.0], "w": 0.2}
+        ]));
+        m
+    }
+
+    /// connected components of the pads of every net through its copper (independent of the engine's `labels`)
+    fn pad_groups(m: &Model) -> BTreeMap<String, usize> {
+        let b = Board::new(m.clone());
+        let s = sc(&b);
+        s.per_net.into_iter().collect()
+    }
+
+    #[test]
+    fn rubber_band_pulls_a_detour_taut() {
+        let (b, out) = run(&PostOpt::rubber_band(), detour_net());
+        let (s0, s1) = (sc(&b), sc(&out));
+        assert_eq!(s1.unrouted, 0);
+        assert!(s1.bends < s0.bends, "bends {} -> {}", s0.bends, s1.bends);
+        assert!(s1.length < s0.length - 3.0, "length {} -> {}", s0.length, s1.length);
+        // the ends of the net are still on its pads
+        let ends: BTreeSet<(i64, i64)> = out.model().tracks.iter().filter(|t| t.net == "SIG1").flat_map(|t| [knm(t.a), knm(t.b)]).collect();
+        assert!(ends.contains(&knm((10.825, 10.0))) && ends.contains(&knm((19.175, 10.0))));
+    }
+
+    #[test]
+    fn rubber_band_keeps_clearance_around_an_obstacle() {
+        // a foreign pad (no net) sits on the straight line between the SIG1 pads: the band wraps it, never through it
+        let mut m = detour_net();
+        let mut f: crate::model::Footprint = serde_json::from_value(json!({"ref": "X1", "x": 15.0, "y": 10.5, "side": "F", "bbox": [14.0, 9.0, 16.0, 12.0],
+            "pads": [{"num": "1", "net": "", "x": 15.0, "y": 10.5, "w": 2.0, "h": 3.0, "layers": ["F.Cu"], "type": "smd",
+                      "poly": [[14.0, 9.0], [16.0, 9.0], [16.0, 12.0], [14.0, 12.0]]}]})).unwrap();
+        f.locked = true;
+        m.footprints.push(f);
+        let (b, out) = run(&PostOpt::rubber_band(), m);
+        let (s0, s1) = (sc(&b), sc(&out));
+        assert_eq!(s1.unrouted, 0);
+        assert!(s1.length < s0.length, "length {} -> {}", s0.length, s1.length);
+        assert_eq!(pad_groups(out.model()), pad_groups(b.model()));
+        // independent clearance check of every SIG1 track against the GND pad (clearance 0.2, half width 0.1)
+        let pad = Shape::Poly(vec![(14.0, 9.0), (16.0, 9.0), (16.0, 12.0), (14.0, 12.0)], vec![]);
+        for t in out.model().tracks.iter().filter(|t| t.net == "SIG1") {
+            assert!(Shape::seg(t.a, t.b).distance(&pad) - 0.1 >= 0.2 - 1e-6, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn rubber_band_is_deterministic_and_never_worse_on_fixtures() {
+        for (name, m) in fixtures::all().into_iter().chain([("detour", detour_net())]) {
+            let b = Board::new(m);
+            let o1 = PostOpt::rubber_band().run(&b, &Ctx::plain(1)).unwrap();
+            let o2 = PostOpt::rubber_band().run(&b, &Ctx::plain(7)).unwrap();
+            assert_eq!(o1.hash(), o2.hash(), "{name}");
+            assert!(sc(&o1).cmp(&sc(&b)) != std::cmp::Ordering::Greater, "{name}");
+            assert_eq!(sc(&o1).per_net, sc(&b).per_net, "{name}");
+        }
+    }
+
+    #[test]
+    fn rubber_band_leaves_input_copper_alone() {
+        // the same detour as input copper (KiCad uuids): not touched unless all_copper
+        let mut m = detour_net();
+        for (i, t) in m.tracks.iter_mut().enumerate() {
+            t.uuid = Some(format!("00000000-0000-4000-8000-00000000000{i}"));
+        }
+        let b = Board::new(m);
+        let out = PostOpt::rubber_band().run(&b, &Ctx::plain(0)).unwrap();
+        assert_eq!(out.hash(), b.hash());
     }
 
     #[test]

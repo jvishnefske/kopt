@@ -151,8 +151,10 @@ Limits:
 - **Repair rounds are bounded.** If new DRC errors remain after `--repair` rounds, nothing is written (exit 1)
   unless `--force`.
 - **Through vias only.** No blind, buried or micro vias are generated.
-- **No placement.** `kopt route` does not move footprints. Length tuning cannot always reach a window in dense
-  bundles; it reports what is left.
+- **Placement is local only.** `kopt route` moves footprints only with `--spread`, and then only small
+  translations (at most `[spread] max_move`, 2 mm by default) of unlocked SMD parts with no copper on their pads;
+  it never rotates, flips or swaps parts. Length tuning cannot always reach a window in dense bundles; it reports
+  what is left.
 
 ## KiCad plugin
 

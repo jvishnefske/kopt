@@ -65,6 +65,8 @@ Options:
       --repair <REPAIR>              rounds of DRC repair: nets with new DRC violations go back to their input copper, then the gate runs again [default: 5]
       --work <WORK>                  work directory (kept); default a temp dir removed on success
       --keep-work                    
+      --spread                       spread movable footprints apart before routing (`spread-place`; options in [spread]; default [route] spread)
+      --rubber-band                  rubber-band the new tracks after routing (`rubber-band`: taut any-angle string pulling, clearances kept; default [route] rubber_band)
   -h, --help                         Print help
   -V, --version                      Print version
 ```
