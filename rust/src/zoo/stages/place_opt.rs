@@ -40,11 +40,11 @@ use crate::placement::{halo_pen, move_of, posed, posed_box, posed_points, reach,
 use crate::route::general::Edits;
 use crate::rules::Rules;
 use crate::zoo::registry::Registry;
-use crate::zoo::stages::spread::{fp_box, Bx};
+use crate::zoo::stages::spread::{bx_gap, fp_box, Bx};
 use crate::zoo::{cost_units, score, Board, Ctx, Kind, Stage};
 
 /// Attempts of the never-worse loop (freeze the footprints of nets that got worse, search again).
-const ATTEMPTS: usize = 3;
+const ATTEMPTS: usize = 8;
 /// Best candidates of a part whose legality is checked before giving up on it for the pass.
 pub(crate) const TRIES: usize = 64;
 pub(crate) const DIRS: [P; 8] = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.0), (0.0, -1.0), (1.0, -1.0)];
@@ -478,6 +478,42 @@ fn edits_of(f0: &[Footprint], mv: &[(usize, Pose)]) -> Edits {
     Edits { engine: "place-opt".into(), rip_mode: "none".into(), moves: mv.iter().map(|&(i, pose)| move_of(&f0[i], pose)).collect(), ..Default::default() }
 }
 
+/// The moved footprints that are, or were, over a zone outline (its bounding box) of one of `nets`.
+pub(crate) fn over_zones(m: &crate::model::Model, nets: &BTreeSet<&String>, moves: &[(usize, Pose)]) -> Vec<usize> {
+    let cu = m.layer_names();
+    let grow = |b: Bx, q: &P| [b[0].min(q.0), b[1].min(q.1), b[2].max(q.0), b[3].max(q.1)];
+    let zones: Vec<Bx> = m.zones.iter().filter(|z| nets.contains(&z.net)).flat_map(|z| &z.outline).filter(|h| !h.outer.is_empty()).map(|h| h.outer.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], grow)).collect();
+    moves.iter().filter(|&&(i, pose)| {
+        let f0 = &m.footprints[i];
+        let boxes = [fp_box(f0, &cu), fp_box(&posed(f0, pose, &cu), &cu)];
+        zones.iter().any(|z| boxes.iter().any(|b| bx_gap(*b, *z) <= 0.0))
+    }).map(|x| x.0).collect()
+}
+
+/// Among the moves `cands`, which together make a net of `nets` worse, a small set that does so alone: delta
+/// debugging by halves with the fast scorer (a half that is bad alone replaces the set; when neither half is, the
+/// moves interact and the whole set is returned). The boards scored here are only diagnosed, never returned.
+fn culprits(b: &Board, ctx: &Ctx, s_in: &score::Score, nets: &BTreeSet<&String>, cands: Vec<(usize, Pose)>, reserve: u64) -> anyhow::Result<Vec<usize>> {
+    let m = b.model();
+    let bad = |sub: &[(usize, Pose)]| -> anyhow::Result<bool> {
+        ctx.budget.spend(2 * cost_units(b));
+        let s = score::fast(&b.try_apply(&edits_of(&m.footprints, sub))?, ctx);
+        Ok(nets.iter().any(|n| s.per_net.get(*n).copied().unwrap_or(0) > s_in.per_net.get(*n).copied().unwrap_or(0)))
+    };
+    let mut set = cands;
+    while set.len() > 1 && ctx.budget.remaining() > reserve + 4 * cost_units(b) {
+        let (lo, hi) = set.split_at(set.len() / 2);
+        if bad(lo)? {
+            set = lo.to_vec();
+        } else if bad(hi)? {
+            set = hi.to_vec();
+        } else {
+            break;
+        }
+    }
+    Ok(set.into_iter().map(|x| x.0).collect())
+}
+
 /// The placement optimisation of `b` (module doc).
 pub fn place(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str) -> anyhow::Result<Board> {
     let m = b.model();
@@ -504,6 +540,7 @@ pub fn place(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str) -> anyhow::Resul
         let s_out = score::fast(&out, ctx);
         let worse: BTreeSet<&String> = s_out.per_net.iter().filter(|(n, u)| **u > s_in.per_net.get(*n).copied().unwrap_or(0)).map(|(n, _)| n).collect();
         kv["worse_nets"] = serde_json::json!(worse.len());
+        kv["worse"] = serde_json::json!(worse.iter().take(8).map(|n| format!("{n}: {} -> {}", s_in.per_net.get(*n).copied().unwrap_or(0), s_out.per_net[*n])).collect::<Vec<_>>());
         ctx.event(name, "place", kv);
         if worse.is_empty() && s_out.unrouted <= s_in.unrouted {
             return Ok(out);
@@ -513,6 +550,13 @@ pub fn place(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str) -> anyhow::Resul
             if m.footprints[i].pads.iter().any(|pd| worse.contains(&pd.net)) {
                 frozen.insert(i);
             }
+        }
+        if frozen.len() == before {
+            // no part of a worse net moved: a moved part of another net cut that net's zone fill (the scorer
+            // refills around changed copper). Hold every moved part that is, or was, over a zone of a worse net.
+            let over = over_zones(m, &worse, &found.moves);
+            let cands: Vec<(usize, Pose)> = found.moves.iter().copied().filter(|x| over.contains(&x.0)).collect();
+            frozen.extend(culprits(b, ctx, &s_in, &worse, cands, reserve)?);
         }
         if frozen.len() == before || ctx.budget.remaining() <= reserve + cost_units(b) {
             break;
@@ -797,6 +841,49 @@ pub(crate) mod tests {
         let b = Board::new(buck_board(false));
         let out = PlaceOpt::default().run(&b, &Ctx::new(c(), 0, Budget::new(1000, None))).unwrap();
         assert_eq!(out.hex(), b.hex());
+    }
+
+    /// The never-worse loop's second resort: parts that moved over (or off) a zone of a net that got worse.
+    #[test]
+    fn parts_over_a_worse_nets_zone_are_found() {
+        let mut m = board(vec![two("C1", "100n", 12.0, 12.0, "A", "B"), two("C2", "100n", 30.0, 30.0, "A", "B"), two("C3", "100n", 50.0, 50.0, "A", "B")]);
+        m.zones = serde_json::from_value(json!([{"net": "PWR", "layers": ["F.Cu"], "outline": [{"outer": [[8.0, 8.0], [16.0, 8.0], [16.0, 16.0], [8.0, 16.0]]}]},
+            {"net": "OTHER", "layers": ["F.Cu"], "outline": [{"outer": [[48.0, 48.0], [52.0, 48.0], [52.0, 52.0], [48.0, 52.0]]}]}])).unwrap();
+        let (pwr, other) = ("PWR".to_string(), "OTHER".to_string());
+        // C1 starts over the PWR zone and leaves it; C2 moves onto it; C3 is over another net's zone
+        let moves = [(0, Pose { d: (20.0, 0.0), k: 0 }), (1, Pose { d: (-17.0, -17.0), k: 0 }), (2, Pose { d: (0.5, 0.0), k: 0 })];
+        assert_eq!(over_zones(&m, &BTreeSet::from([&pwr]), &moves), vec![0, 1]);
+        assert_eq!(over_zones(&m, &BTreeSet::from([&other]), &moves), vec![2]);
+        assert_eq!(over_zones(&m, &BTreeSet::from([&pwr]), &moves[2..]), Vec::<usize>::new());
+        assert!(over_zones(&m, &BTreeSet::new(), &moves).is_empty());
+    }
+
+    /// The one move that breaks a net is found among harmless ones; moves that only break it together come back
+    /// whole.
+    #[test]
+    fn culprits_are_narrowed_by_halves() {
+        let b = Board::new(fixtures::routed());
+        let m = b.model();
+        let ctx = Ctx::new(Config::default(), 0, Budget::new(500_000_000, None));
+        let s_in = score::fast(&b, &ctx);
+        let net = m.tracks[0].net.clone();
+        let on_net: Vec<usize> = (0..m.footprints.len()).filter(|&i| m.footprints[i].pads.iter().any(|p| p.net == net)).collect();
+        assert!(on_net.len() >= 2 && s_in.per_net.get(&net).copied().unwrap_or(0) == 0);
+        // every footprint "moves" by nothing, one of the routed net's leaves its track
+        let still = Pose::default();
+        let away = Pose { d: (0.0, 6.0), k: 0 };
+        let mut cands: Vec<(usize, Pose)> = (0..m.footprints.len()).map(|i| (i, if i == on_net[1] { away } else { still })).collect();
+        for _ in 0..3 {
+            cands.extend((0..m.footprints.len()).filter(|i| *i != on_net[1]).map(|i| (i, still)));
+        }
+        let nets = BTreeSet::from([&net]);
+        assert_eq!(culprits(&b, &ctx, &s_in, &nets, cands.clone(), 0).unwrap(), vec![on_net[1]]);
+        // nothing in the set is bad: no half is, the set comes back as it is
+        let harmless: Vec<(usize, Pose)> = cands.iter().copied().filter(|x| x.1 == still).take(4).collect();
+        assert_eq!(culprits(&b, &ctx, &s_in, &nets, harmless.clone(), 0).unwrap().len(), harmless.len());
+        // without budget nothing is scored
+        let poor = Ctx::new(Config::default(), 0, Budget::new(10, None));
+        assert_eq!(culprits(&b, &poor, &s_in, &nets, cands.clone(), 0).unwrap().len(), cands.len());
     }
 
     /// Property check: on random boards (an IC row with capacitors scattered around it) the output is always

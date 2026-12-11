@@ -648,6 +648,14 @@ impl<'a> Det<'a> {
                 let fb = u.pads.iter().find(|p| ps.fb_pin.is_match(&p.pinfunction) && !taken(&p.net)).map(|p| p.net.as_str()).or_else(|| {
                     let nets: BTreeSet<&str> = u.pads.iter().map(|p| p.net.as_str()).filter(|n| fb_ok(n) && self.parts_on(n, &[PartKind::Res]).iter().any(|&r| self.other_nets(r, n).contains(&out_net))).collect();
                     nets.into_iter().next()
+                }).or_else(|| {
+                    // a divider behind links or trim resistors: a small net of the IC with two or more resistors and
+                    // nothing else on it
+                    let nets: BTreeSet<&str> = u.pads.iter().map(|p| p.net.as_str()).filter(|n| {
+                        let others: BTreeSet<usize> = self.pads_of.get(n).into_iter().flatten().map(|x| x.0).filter(|&f| f != ui).collect();
+                        !taken(n) && (3..=5).contains(&self.net_size(n)) && others.len() >= 2 && others.iter().all(|&f| self.kinds[f] == PartKind::Res)
+                    }).collect();
+                    nets.into_iter().next()
                 });
                 if let Some(fbn) = fb {
                     if let Some(uf) = self.pad_on(ui, fbn) {
@@ -1147,6 +1155,13 @@ pub(crate) mod tests {
         ]);
         let got = names(&detect(&sync, &params()).unwrap(), Class::Converter);
         assert_eq!(got, ["hot-loop C1.1>U3.3>U3.2>C1.2", "output L1.2>C2.1>C2.2>U3.2", "switch-inductor U3.1>L1.1"]);
+        // a divider whose resistors reach the output and ground through other parts is still the feedback divider
+        let mut linked = sync.clone();
+        for f in [two("R1", "10k", 25.0, 25.0, "N3", "FB_T"), two("R2", "120R", 27.0, 25.0, "N3", "FB_B"), two("R3", "0R", 29.0, 25.0, "FB_T", "N4")] {
+            linked.footprints.push(serde_json::from_value(f).unwrap());
+        }
+        let got = names(&detect(&linked, &params()).unwrap(), Class::Converter);
+        assert!(got.contains(&"feedback U3.4>R1.1".to_string()) && got.contains(&"feedback U3.4>R2.1".to_string()), "{got:#?}");
         // an inductor on an IC pin with no other sign of a converter (an LC filter of a supply pin) is none
         let filter = board(vec![multi("U4", "adc", 20.0, 20.0, &[("1", "AVDD", ""), ("2", "GND", "")]), two("L1", "10uH", 10.0, 20.0, "+3V3", "AVDD"), two("C1", "100n", 22.0, 22.0, "AVDD", "GND")]);
         let d = detect(&filter, &params()).unwrap();

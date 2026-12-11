@@ -111,8 +111,8 @@ pub const PLACE_SHARE: u64 = 10;
 /// What the router leaves `rubber-band` when `--rubber-band` wraps a preset, in `cost_units` of its board.
 pub const RUBBER_BAND_FUND: u64 = 12;
 /// What the steps before leave `rubber-band-parts`, in `cost_units` of its board (its obstacle build, the legality
-/// guard and two fast scores take about 6 of them).
-pub const PART_BAND_FUND: u64 = 16;
+/// guard and two fast scores take about 6 of them per attempt; the slides the rest).
+pub const PART_BAND_FUND: u64 = 64;
 
 /// What `kopt route` wraps around the preset.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

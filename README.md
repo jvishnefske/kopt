@@ -151,10 +151,14 @@ Limits:
 - **Repair rounds are bounded.** If new DRC errors remain after `--repair` rounds, nothing is written (exit 1)
   unless `--force`.
 - **Through vias only.** No blind, buried or micro vias are generated.
-- **Placement is local only.** `kopt route` moves footprints only with `--spread`, and then only small
-  translations (at most `[spread] max_move`, 2 mm by default) of unlocked SMD parts with no copper on their pads;
-  it never rotates, flips or swaps parts. Length tuning cannot always reach a window in dense bundles; it reports
-  what is left.
+- **Placement is an optimiser of an existing placement, not a placer from scratch.** `kopt place` (or
+  `kopt route --place`) moves unlocked SMD parts that have no copper on their pads, at most `[place] max_move`
+  from where they are, and rotates them only with `[place] rotate`; it never flips a part to the other side or
+  swaps two parts, and it is a greedy search, so it finds a better legal placement, not the best one. ICs,
+  connectors and anything outside `[place] movable` stay where you put them. Critical loops are detected by
+  heuristics on the netlist, values and footprint names: read `kopt check BOARD loops` before trusting them.
+  `--spread` and `--rubber-band-parts` are smaller still (translations of at most 2 mm and 1 mm by default).
+  Length tuning cannot always reach a window in dense bundles; it reports what is left.
 
 ## KiCad plugin
 

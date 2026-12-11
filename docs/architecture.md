@@ -71,6 +71,43 @@ budget) -> the preset (its own seed) -> `rubber-band` (a `Post` stage in `zoo/st
 string pulling of the new tracks as legal, connectivity-preserving transactions; funded with 12 `cost_units`).
 Without the flags the preset runs alone, bit for bit as before.
 
+## Placement
+
+`rust/src/placement/` holds what the placement stages share; the stages themselves are single files in
+`zoo/stages/` and obey the zoo contract (pure, deterministic, legal, never worse, metered).
+
+- `perimeter.rs`: the board perimeter detector. It chains the Edge.Cuts shapes as drawn (`Model::edge_shapes`,
+  emitted by the extractor: lines, arcs, circles, rectangles, polygons, beziers; arcs and beziers flattened to a
+  5 um chord error) by nearest free end within `[perimeter] gap`, in any order and direction, sorts the closed
+  rings into outer boundaries and cutouts by nesting depth, and keeps every chain it could not close with the
+  coordinates of its two ends. Models without `edge_shapes` fall back to KiCad's own outline polygons. It answers
+  "is this courtyard inside the board", finds edge connectors (a connector whose body reaches the perimeter, or a
+  footprint named in `[edge_footprints]`) with the edge they sit on, and reports the usage (courtyard area per
+  side against the board area, bounding box of the parts against the outline's).
+- `loops.rs`: critical-loop detection (connector protection, bypass capacitors, switching converters, declared
+  loops) and their cost, `weight x (length + area_weight x area)` plus keep-away terms.
+- `mod.rs`: `[place]` parameters, `Pose` (translation + quarter turns), the incremental cost model (weighted HPWL
+  of the signal nets + loops + routing halo), `World` (who may move; the legality of a pose = `spread-place`'s
+  `placement_legal` + perimeter containment), and the before / after report.
+- `check.rs`: `kopt check BOARD loops` and `perimeter`.
+
+`place-opt` (`zoo/stages/place_opt.rs`, a `Pre` stage; `kopt place`, `kopt route --place` with 10 % of the budget)
+runs three phases: (1) extra space: every part is mapped to a board enlarged by `[place] extra_space` about its
+centre, where only cost and part-to-part overlap matter, and moves greedily toward its loop anchors and net
+centroids; (2) legalise: the virtual poses are scaled back and each part takes the legal pose nearest its target
+(falling back along the line to its start, where it is legal by construction); (3) refine: greedy passes on the
+real board, most expensive part first, candidate poses = compass steps, anchor poses and (with `rotate`) quarter
+turns, the best cost-lowering legal one is taken. The result is returned only when the scorer finds no net worse.
+
+`rubber-band-parts` (`zoo/stages/part_band.rs`, a `Post` stage; `kopt route --rubber-band-parts`) slides parts
+after routing. A part's tracks are the ones that end on its pads; they must be straight, unlocked and made by this
+run (content-derived uuid). A slide moves the part and those track ends together and is accepted only when the
+part is legal there, every re-drawn track passes the obstacle model's track check and keeps its clearance to the
+other movable parts and tracks, and the cost (track length + weighted HPWL + loops) falls. The flow is
+`[spread-place] -> [place-opt] -> preset -> rubber-band -> rubber-band-parts -> rubber-band`; with both
+`--place` and `--rubber-band-parts` the two share `[place] max_move` (the band gets `band_max_move`, at most
+half), so a part never ends further than `max_move` from the input.
+
 ## Write-back
 
 The routers work on the canonical board, whose merged / split tracks carry content-derived uuids that KiCad does

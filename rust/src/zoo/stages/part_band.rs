@@ -37,7 +37,7 @@ use crate::placement::{item_box, items_clash, on_pad, posed, posed_points, reach
 use crate::rules::Rules;
 use crate::zoo::canon::track_uuid;
 use crate::zoo::registry::Registry;
-use crate::zoo::stages::place_opt::{anchor_moves, anchors, clip, DIRS, TRIES};
+use crate::zoo::stages::place_opt::{anchor_moves, anchors, clip, over_zones, DIRS, TRIES};
 use crate::zoo::stages::spread::{bx_gap, fp_box, Bx, TOL};
 use crate::zoo::{cost_units, guard, score, Board, Ctx, Kind, Stage};
 
@@ -94,6 +94,9 @@ struct Eng<'a> {
     layer_of: Vec<Option<usize>>,
     reserve: u64,
     accepted: usize,
+    /// why slides were refused: the part's placement, a collapsed track, a track against fixed copper / edge /
+    /// keepouts, a track or pad against something else that may move
+    refused: [usize; 4],
 }
 
 fn track_len(t: &Track) -> f64 {
@@ -151,9 +154,13 @@ impl<'a> Eng<'a> {
         let (ok, work) = self.w.legal(i, &f, &its, &self.cur, &self.items, &self.bx, self.rules);
         self.ctx.budget.spend(work);
         if !ok {
+            self.refused[0] += 1;
             return false;
         }
-        let Some(new_t) = self.dragged(i, &f) else { return false };
+        let Some(new_t) = self.dragged(i, &f) else {
+            self.refused[1] += 1;
+            return false;
+        };
         let mine: BTreeSet<usize> = new_t.iter().map(|x| x.0).collect();
         let reach = self.w.obs.max_clr + 2.0 * TOL;
         self.ctx.budget.spend((its.len() + new_t.len() + 1) as u64 * (self.dynamic.len() as u64 / 8 + 1));
@@ -161,6 +168,7 @@ impl<'a> Eng<'a> {
         for it in &its {
             let b = item_box(it);
             if self.dynamic.iter().any(|(ti, d)| !mine.contains(ti) && bx_gap(b, item_box(d)) <= reach && items_clash(it, d, self.rules)) {
+                self.refused[3] += 1;
                 return false;
             }
         }
@@ -169,6 +177,7 @@ impl<'a> Eng<'a> {
             let Some(l) = self.layer_of[*ti] else { return false };
             // against everything that never moves: copper, holes, board edge, keepouts
             if !self.w.obs.check_track(t.a, t.b, t.w, &t.net, &t.layer, self.rules).0 {
+                self.refused[2] += 1;
                 return false;
             }
             let ni = track_item(t, l);
@@ -177,10 +186,12 @@ impl<'a> Eng<'a> {
             for j in (0..self.cur.len()).filter(|&j| self.w.mov[j]) {
                 let pads: &[Item] = if j == i { &its } else { &self.items[j] };
                 if bx_gap(b, if j == i { fp_box(&f, &self.w.cu) } else { self.bx[j] }) <= reach && pads.iter().any(|pd| items_clash(&ni, pd, self.rules)) {
+                    self.refused[3] += 1;
                     return false;
                 }
             }
             if self.dynamic.iter().any(|(tj, d)| !mine.contains(tj) && bx_gap(b, item_box(d)) <= reach && items_clash(&ni, d, self.rules)) {
+                self.refused[3] += 1;
                 return false;
             }
             new_items.push((*ti, ni));
@@ -189,6 +200,7 @@ impl<'a> Eng<'a> {
         for a in 0..new_items.len() {
             for b in a + 1..new_items.len() {
                 if items_clash(&new_items[a].1, &new_items[b].1, self.rules) {
+                    self.refused[3] += 1;
                     return false;
                 }
             }
@@ -308,16 +320,39 @@ fn attachments(m: &Model, cu: &[String], own: &dyn Fn(&Track) -> bool) -> (Vec<V
     (att, held)
 }
 
+/// Attempts of the never-worse loop (hold the parts of nets that got worse, slide again).
+const ATTEMPTS: usize = 4;
+
 /// The component rubber band of `b` (module doc).
 pub fn band(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str) -> anyhow::Result<Board> {
+    let mut held: BTreeSet<usize> = BTreeSet::new();
+    for attempt in 0..ATTEMPTS {
+        let (out, hold) = band_once(b, ctx, p, name, &held, attempt)?;
+        if let Some(out) = out {
+            return Ok(out);
+        }
+        let before = held.len();
+        held.extend(hold);
+        if held.len() == before {
+            break;
+        }
+    }
+    Ok(b.clone())
+}
+
+/// One attempt with the footprints `hold` kept in place: the result, or (when a net came out worse) the parts to
+/// hold next time.
+fn band_once(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str, hold: &BTreeSet<usize>, attempt: usize) -> anyhow::Result<(Option<Board>, Vec<usize>)> {
+    let done = |x: &Board| Ok((Some(x.clone()), vec![]));
     let m = b.model();
     if m.footprints.is_empty() || p.max_move <= 0.0 || p.rounds == 0 {
-        return Ok(b.clone());
+        return done(b);
     }
     // the obstacle build, the legality guard's and the two fast scores
     let reserve = 6 * cost_units(b) + 1000;
     if ctx.budget.remaining() <= reserve + cost_units(b) {
-        return Ok(b.clone());
+        ctx.event(name, "band", serde_json::json!({"attempt": attempt, "why": "no budget", "kept": false}));
+        return done(b);
     }
     let rules = ctx.rules(b);
     let cu = m.layer_names();
@@ -339,8 +374,8 @@ pub fn band(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str) -> anyhow::Result
     let items: Vec<Vec<Item>> = cur.iter().map(|f| w.items_of(f)).collect();
     let layer_of: Vec<Option<usize>> = m.tracks.iter().map(|t| cu.iter().position(|l| *l == t.layer)).collect();
     let dynamic: BTreeMap<usize, Item> = attached.iter().filter_map(|&ti| layer_of[ti].map(|l| (ti, track_item(&m.tracks[ti], l)))).collect();
-    let tryable: Vec<bool> = (0..n).map(|i| w.mov[i] && !held[i] && !on_pair(&m.footprints[i])).collect();
-    let mut e = Eng { ctx, p, rules: &rules, bx: w.box0.clone(), pts: crate::placement::model_points(m), w, cur, items, pose: vec![Pose::default(); n], tryable, tracks: m.tracks.clone(), dynamic, att, layer_of, reserve, accepted: 0 };
+    let tryable: Vec<bool> = (0..n).map(|i| w.mov[i] && !held[i] && !hold.contains(&i) && !on_pair(&m.footprints[i])).collect();
+    let mut e = Eng { ctx, p, rules: &rules, bx: w.box0.clone(), pts: crate::placement::model_points(m), w, cur, items, pose: vec![Pose::default(); n], tryable, tracks: m.tracks.clone(), dynamic, att, layer_of, reserve, accepted: 0, refused: [0; 4] };
     // a part that the stage holds (but `World` would let move) is checked as a moving part, and never moves
     for i in 0..n {
         if e.tryable[i] {
@@ -359,12 +394,13 @@ pub fn band(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str) -> anyhow::Result
     let moved: Vec<usize> = (0..n).filter(|&i| !e.pose[i].is_start()).collect();
     let len1: f64 = e.dynamic.keys().map(|&ti| track_len(&e.tracks[ti])).sum();
     let r3 = |v: f64| (v * 1000.0).round() / 1000.0 + 0.0;
-    let mut kv = serde_json::json!({"tryable": tryable, "movable_tracks": e.dynamic.len(), "moved": moved.len(), "slides": e.accepted,
+    let mut kv = serde_json::json!({"attempt": attempt, "budget_left": !e.ctx.budget.exhausted() && e.ctx.budget.remaining() > reserve, "tryable": tryable, "movable_tracks": e.dynamic.len(), "moved": moved.len(), "slides": e.accepted,
         "total_mm": r3(moved.iter().map(|&i| e.pose[i].dist()).sum::<f64>()), "max_mm": r3(moved.iter().map(|&i| e.pose[i].dist()).fold(0.0, f64::max)),
-        "track_mm": [r3(len0), r3(len1)], "outline_closed": e.w.per.closed(), "kept": false});
+        "track_mm": [r3(len0), r3(len1)], "outline_closed": e.w.per.closed(), "kept": false,
+        "refused": {"placement": e.refused[0], "collapsed": e.refused[1], "fixed_copper": e.refused[2], "moving_copper": e.refused[3]}});
     if moved.is_empty() {
         ctx.event(name, "band", kv);
-        return Ok(b.clone());
+        return done(b);
     }
     let changed: Vec<usize> = e.dynamic.keys().copied().filter(|&ti| (e.tracks[ti].a, e.tracks[ti].b) != (m.tracks[ti].a, m.tracks[ti].b)).collect();
     let out = b.with_model(|mm| {
@@ -382,14 +418,23 @@ pub fn band(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str) -> anyhow::Result
     let (_, illegal) = guard::legality(b, &out, &ctx.rules(&out));
     let s_in = score::fast(b, ctx);
     let s_out = score::fast(&out, ctx);
-    let worse = s_out.per_net.iter().filter(|(n, u)| **u > s_in.per_net.get(*n).copied().unwrap_or(0)).count();
-    let ok = illegal.is_empty() && worse == 0 && s_out.unrouted <= s_in.unrouted;
+    let worse: BTreeSet<&String> = s_out.per_net.iter().filter(|(n, u)| **u > s_in.per_net.get(*n).copied().unwrap_or(0)).map(|x| x.0).collect();
+    let ok = illegal.is_empty() && worse.is_empty() && s_out.unrouted <= s_in.unrouted;
     kv["kept"] = serde_json::json!(ok);
     kv["illegal"] = serde_json::json!(illegal.len());
-    kv["worse_nets"] = serde_json::json!(worse);
+    kv["worse_nets"] = serde_json::json!(worse.len());
     kv["tracks_redrawn"] = serde_json::json!(changed.len());
     ctx.event(name, "band", kv);
-    Ok(if ok { out } else { b.clone() })
+    if ok {
+        return Ok((Some(out), vec![]));
+    }
+    // the parts of the worse nets; when none of them moved, a moved part cut one of their zone fills
+    let mut next: Vec<usize> = moved.iter().copied().filter(|&i| m.footprints[i].pads.iter().any(|pd| worse.contains(&pd.net))).collect();
+    if next.is_empty() {
+        let moves: Vec<(usize, Pose)> = moved.iter().map(|&i| (i, e.pose[i])).collect();
+        next = over_zones(m, &worse, &moves);
+    }
+    Ok((None, next))
 }
 
 // ------------------------------------------------------------------------------------------------ tests
@@ -540,6 +585,7 @@ mod tests {
         assert_ne!(out.hex(), b.hex(), "{ev}");
         assert_placement_legal(out.model());
         assert!(total_len(out.model()) < total_len(b.model()));
+        assert!(ev["refused"]["placement"].as_u64().unwrap() + ev["refused"]["fixed_copper"].as_u64().unwrap() > 0, "{ev}");
         // independent clearance check of the re-drawn tracks against the foreign pad (clearance 0.2, half width 0.1)
         let pad = crate::geom::Shape::Poly(vec![(18.7, 19.4), (21.3, 19.4), (21.3, 21.0), (18.7, 21.0)], vec![]);
         for t in &out.model().tracks {
