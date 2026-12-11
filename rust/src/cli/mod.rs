@@ -4,7 +4,10 @@
 //! kopt [--config kopt.toml] [--kicad-cli P] [--kicad-python P] [--json] [--quiet] <cmd>
 //!   route   BOARD [--preset best|fast|classic] [--budget size|auto|N] [--time 60s] [--nets RE] [--seed N]
 //!                 (--out OUT.kicad_pcb | --in-place) [--force] [--emit-edits E.json] [--no-apply] [--no-gate]
-//!   check   BOARD [drc|parity|unrouted|reload|sides|vias|moves|length|power|bom|all ...] [--base BASE] [--list]
+//!                 [--spread] [--place] [--rubber-band] [--rubber-band-parts]
+//!   place   BOARD [--max-move MM] [--rotate] [--extra-space F] [--movable RE] (--out OUT | --in-place | --no-apply)
+//!                 [--report R.json]                          (placement optimisation: `place-opt`)
+//!   check   BOARD [drc|parity|unrouted|reload|sides|vias|moves|length|power|bom|loops|perimeter|all ...] [--base BASE] [--list]
 //!                 [--rules rules/ddr3-imx6.toml]                     (length: the rule pack)
 //!   gate    BOARD --base BASE [--max-unrouted N]     (= the [gate] checks against a base; final_gate.py)
 //!   inspect BOARD [--model-out M.json] [--tools]
@@ -27,6 +30,7 @@ pub mod config;
 pub mod init;
 pub mod inspect;
 pub mod legacy;
+pub mod place;
 pub mod power;
 pub mod route;
 pub mod tune;
@@ -69,6 +73,9 @@ pub struct Global {
 pub enum Cmd {
     /// route a board end to end: extract, zoo preset, write-back, KiCad refill, DRC / unrouted gate
     Route(route::RouteArgs),
+    /// optimise the placement: extra-space pre-optimisation, critical loops (connector protection, bypass
+    /// capacitors, converters), exact legality inside the detected board perimeter; KiCad-gated write-back
+    Place(place::PlaceArgs),
     /// run named checks on a board (default: all = drc, parity, unrouted)
     Check(check::CheckArgs),
     /// hand-off gate of a final board against its base ([gate] checks; port of scripts/final_gate.py)
@@ -116,6 +123,7 @@ pub fn dispatch(cli: Cli) -> i32 {
     let g = cli.global;
     let r = match cli.cmd {
         Cmd::Route(a) => route::run(&g, a),
+        Cmd::Place(a) => place::run(&g, a),
         Cmd::Check(a) => check::run_check(&g, a),
         Cmd::Gate(a) => check::run_gate(&g, a),
         Cmd::Inspect(a) => inspect::run(&g, a),
@@ -157,6 +165,10 @@ mod tests {
         assert!(matches!(p("kopt route b.kicad_pcb --preset fast --budget 2e8 --time 60s --seed 3 --in-place --json").unwrap().cmd, Cmd::Route(_)));
         assert!(matches!(p("kopt check b.kicad_pcb drc unrouted --base a.kicad_pcb --json").unwrap().cmd, Cmd::Check(_)));
         assert!(matches!(p("kopt gate b.kicad_pcb --base a.kicad_pcb").unwrap().cmd, Cmd::Gate(_)));
+        assert!(matches!(p("kopt place b.kicad_pcb --max-move 5 --rotate --extra-space 2 --out o.kicad_pcb --report r.json").unwrap().cmd, Cmd::Place(_)));
+        assert!(matches!(p("kopt place b.kicad_pcb --no-apply").unwrap().cmd, Cmd::Place(_)));
+        assert!(matches!(p("kopt route b.kicad_pcb --place --rubber-band-parts --out o.kicad_pcb").unwrap().cmd, Cmd::Route(_)));
+        assert!(matches!(p("kopt check b.kicad_pcb loops perimeter").unwrap().cmd, Cmd::Check(_)));
         assert!(matches!(p("kopt config --schema").unwrap().cmd, Cmd::Config(_)));
         assert!(matches!(p("kopt tune b.kicad_pcb --group clk,addr --rules r.toml --out o.kicad_pcb").unwrap().cmd, Cmd::Tune(_)));
         assert!(p("kopt tune b.kicad_pcb --out o.kicad_pcb --in-place").is_err(), "--out and --in-place conflict");

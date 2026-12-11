@@ -6,6 +6,7 @@ pub mod cli;
 pub mod config;
 pub mod explode;
 pub mod place;
+pub mod placement;
 pub mod power;
 pub mod geom;
 pub mod kicad;
