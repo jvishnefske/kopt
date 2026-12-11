@@ -108,6 +108,11 @@ other movable parts and tracks, and the cost (track length + weighted HPWL + loo
 `--place` and `--rubber-band-parts` the two share `[place] max_move` (the band gets `band_max_move`, at most
 half), so a part never ends further than `max_move` from the input.
 
+Both stages retry when the scorer finds a net worse (a part that moved over a zone can cut its stored fill): the
+parts of that net are held and the search runs again; when none of them moved, the culprit moves are narrowed by
+halves. A wall-clock deadline (`--time`, `[route] wall`) that the router runs into leaves the closing stages
+nothing, as for `rubber-band`: give them room with a unit budget instead.
+
 ## Write-back
 
 The routers work on the canonical board, whose merged / split tracks carry content-derived uuids that KiCad does
