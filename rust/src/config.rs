@@ -154,6 +154,8 @@ pub struct Config {
     pub score: ScoreCfg,
     pub fine_escape: FineEscapeCfg,
     pub route: RouteCfg,
+    /// `[spread]`: pre-routing placement spreading (`kopt route --spread`)
+    pub spread: SpreadCfg,
     pub gate: GateCfg,
     pub check: CheckCfg,
     pub kicad: KicadCfg,
@@ -248,11 +250,43 @@ pub struct RouteCfg {
     pub nets: Option<String>,
     /// never-worse guard: `soft` (default) | `strict` | `off`
     pub never_worse: String,
+    /// spread movable footprints apart before routing (`spread-place` stage, options in `[spread]`; default off)
+    pub spread: bool,
+    /// rubber-band the routed tracks afterwards (`rubber-band` stage: taut any-angle string pulling of the new
+    /// copper, clearances kept; default off)
+    pub rubber_band: bool,
 }
 impl Default for RouteCfg {
     fn default() -> Self {
-        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into() }
+        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into(), spread: false, rubber_band: false }
     }
+}
+
+/// `[spread]`: options of the pre-routing placement spreading (`spread-place`, `kopt route --spread`). Every key is
+/// optional; unset keys take the stage's defaults (`zoo::stages::spread::SpreadParams`).
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpreadCfg {
+    /// only footprints whose reference matches may move (pattern; default: every eligible footprint)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub movable: Option<String>,
+    /// footprints that never move (pattern), on top of the locked, through-hole and already-connected ones
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub freeze: Option<String>,
+    /// largest distance of a footprint from where it was, mm (default 2.0)
+    pub max_move: Option<f64>,
+    /// largest trial step, mm; halved twice when nothing fits (default 0.5)
+    pub step: Option<f64>,
+    /// routing halo around a footprint, in track pitches (width + clearance) times sqrt(pads), 1..8 (default 1.0)
+    pub halo: Option<f64>,
+    /// weight of half-perimeter wirelength (per mm) against the halo overlap (per mm^2) (default 0.25)
+    pub wirelength_weight: Option<f64>,
+    /// passes over the movable footprints (default 24)
+    pub rounds: Option<usize>,
+    /// nets with more pads than this are left out of the wirelength (rails; default 16)
+    pub max_net_pads: Option<usize>,
 }
 
 /// `[gate]`: thresholds of `kopt gate` (port of `scripts/final_gate.py`) and of the route acceptance.
@@ -894,6 +928,7 @@ impl Config {
         if let Some(r) = f.reduce_vias.as_mut() {
             v.push(&mut r.nets);
         }
+        v.extend([&mut self.spread.movable, &mut self.spread.freeze]);
         v.extend([&mut self.route.nets, &mut self.gate.bottom_allow, &mut self.gate.movable, &mut self.side.bottom_allow]);
         v.extend(self.length.patterns_mut());
         v.push(&mut self.tune.yield_zones);
@@ -933,6 +968,7 @@ impl Config {
         anyhow::ensure!(["netclass", "max"].contains(&self.rules.dru_clearance.as_str()), "rules.dru_clearance = {:?}: netclass | max", self.rules.dru_clearance);
         anyhow::ensure!(["minimum", "largest"].contains(&self.rules.derive_via.as_str()), "rules.derive_via = {:?}: minimum | largest", self.rules.derive_via);
         anyhow::ensure!(["soft", "strict", "off"].contains(&self.route.never_worse.as_str()), "route.never_worse = {:?}: soft | strict | off", self.route.never_worse);
+        crate::zoo::stages::spread::SpreadParams::default().merged(&self.spread)?;
         anyhow::ensure!(["kicad", "drc"].contains(&self.check.unrouted.source.as_str()), "check.unrouted.source = {:?}: kicad | drc", self.check.unrouted.source);
         crate::zoo::arena::BudgetSpec::parse(&self.route.budget)?;
         self.stackup.resolve(None)?;

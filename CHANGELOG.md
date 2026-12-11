@@ -2,6 +2,18 @@
 
 ## 0.2.0 (unreleased)
 
+### Placement spreading and rubber band
+
+- `kopt route --spread` (or `[route] spread = true`): the `spread-place` stage runs before the router and moves
+  movable footprints apart (a routing halo that grows with the pad count, against the wirelength of their nets),
+  by small translations only, with exact courtyard, clearance, board edge and keepout checks on every move, and a
+  never-worse check on the result. Options in `[spread]`.
+- `kopt route --rubber-band` (or `[route] rubber_band = true`): the `rubber-band` stage pulls the new tracks taut
+  after routing (any-angle shortcuts and vertex slides between their pads, vias and junctions), as transactions
+  that keep clearances and connectivity and never add vias, skew or bends.
+- Both are registered zoo stages (`spread-place`, `rubber-band`), so the contract suite checks them; without the
+  flags `kopt route` runs exactly as before.
+
 First open-source release (MIT). One Rust binary, `kopt`, replaces the Python engine for routing.
 
 ### Router: the zoo close-out (P0 / zoo rounds 1-3)

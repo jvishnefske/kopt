@@ -64,6 +64,13 @@ fan-out, escape flow, the PathFinder router, a stub prune; `select-by-features` 
 presets need plus references; `--features zoo-research` registers every research router, and `--features smt`
 adds the Z3-based ones.
 
+`kopt route --spread` and `--rubber-band` wrap the preset in a pipeline: `spread-place` (a `Pre` stage,
+`zoo/stages/spread.rs`: greedy, deterministic translations of movable SMD footprints that trade a routing halo
+against wirelength, each move checked exactly for courtyards, pad clearances, board edge and keepouts; 5 % of the
+budget) -> the preset (its own seed) -> `rubber-band` (a `Post` stage in `zoo/stages/post_opt.rs`: taut any-angle
+string pulling of the new tracks as legal, connectivity-preserving transactions; funded with 12 `cost_units`).
+Without the flags the preset runs alone, bit for bit as before.
+
 ## Write-back
 
 The routers work on the canonical board, whose merged / split tracks carry content-derived uuids that KiCad does

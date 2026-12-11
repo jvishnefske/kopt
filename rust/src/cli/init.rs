@@ -38,7 +38,10 @@ pub fn starter(s: &Value) -> String {
     t += &format!("preset = 'best'          # best | fast | classic; best runs {} on this board\n", s["preset_best"].as_str().unwrap_or("?"));
     t += &format!("budget = 'size'          # work units by board size (= {} here); or a number such as 2e8\n", s["budget_size"]);
     t += "# wall = 300              # seconds; without it a seed is reproducible\n";
-    t += "# nets = ['DRAM_.*']      # only write back changes on these nets\n\n";
+    t += "# nets = ['DRAM_.*']      # only write back changes on these nets\n";
+    t += "# spread = true           # move movable footprints apart before routing (see [spread])\n";
+    t += "# rubber_band = true      # pull the new tracks taut after routing (any angle, clearances kept)\n\n";
+    t += "# [spread]\n# freeze = ['J.*', 'U1']  # never move these (locked and through-hole parts never move)\n# max_move = 2.0          # mm from where a part starts\n\n";
     t += "[rules]\n";
     t += "dru_clearance = 'netclass'\n";
     t += &format!("derive_regions = true    # {} neck-down regions derived from the board\n", s["derived_regions"].as_array().map(|a| a.len()).unwrap_or(0));

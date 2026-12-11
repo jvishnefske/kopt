@@ -31,7 +31,10 @@ use crate::model::Model;
 use crate::zoo::arena::{self, BudgetSpec, RunCfg};
 use crate::zoo::guard::NeverWorse;
 use crate::zoo::presets;
-use crate::zoo::registry::registry;
+use crate::zoo::registry::{registry, Entry};
+use crate::zoo::stages::post_opt::PostOpt;
+use crate::zoo::stages::spread::Spread;
+use crate::zoo::{Kind, Pipeline};
 use crate::zoo::{Board, Budget, IrCache};
 
 #[derive(Args, Debug, Clone)]
@@ -81,6 +84,35 @@ pub struct RouteArgs {
     pub work: Option<PathBuf>,
     #[arg(long)]
     pub keep_work: bool,
+    /// spread movable footprints apart before routing (`spread-place`; options in [spread]; default [route] spread)
+    #[arg(long)]
+    pub spread: bool,
+    /// rubber-band the new tracks after routing (`rubber-band`: taut any-angle string pulling, clearances kept;
+    /// default [route] rubber_band)
+    #[arg(long)]
+    pub rubber_band: bool,
+}
+
+/// Budget weight of `spread-place` against the router's 95 when `--spread` wraps a preset.
+pub const SPREAD_SHARE: u64 = 5;
+/// What the router leaves `rubber-band` when `--rubber-band` wraps a preset, in `cost_units` of its board.
+pub const RUBBER_BAND_FUND: u64 = 12;
+
+/// `entry` alone, or wrapped as `spread-place` -> entry (its own seed) -> `rubber-band` (funded) when asked.
+pub fn wrap_placement(entry: &Entry, spread: bool, rubber_band: bool) -> Entry {
+    if !spread && !rubber_band {
+        return entry.clone();
+    }
+    let name = format!("{}{}{}", if spread { "spread-place+" } else { "" }, entry.name, if rubber_band { "+rubber-band" } else { "" });
+    let mut p = Pipeline::new(&name, Kind::Route);
+    if spread {
+        p = p.then(Spread::default(), SPREAD_SHARE);
+    }
+    p = p.then_same_seed(entry.stage.clone(), 100 - SPREAD_SHARE);
+    if rubber_band {
+        p = p.then_funded(Arc::new(PostOpt::rubber_band()), RUBBER_BAND_FUND);
+    }
+    Entry { name, kind: Kind::Route, algo: entry.algo, about: format!("{} with placement spreading / rubber band", entry.about), source: entry.source.clone(), stage: Arc::new(p) }
 }
 
 /// The entry a preset runs on a board of `pads` pads (`best`'s size guard).
@@ -185,6 +217,10 @@ pub fn run(g: &Global, a: RouteArgs) -> anyhow::Result<i32> {
     let never_worse = <NeverWorse as clap::ValueEnum>::from_str(&nw_s, true).map_err(|e| anyhow::anyhow!("--never-worse {nw_s}: {e}"))?;
     let spec = BudgetSpec::parse(&budget_s)?;
     let entry = registry().get(&preset).ok_or_else(|| anyhow::anyhow!("unknown preset {preset:?}: best | fast | classic (or a `kopt zoo list` entry)"))?;
+    let (spread, rubber_band) = (a.spread || cfg.route.spread, a.rubber_band || cfg.route.rubber_band);
+    // `--nets` keeps the input's footprints: routes to moved pads would be written to the old places
+    anyhow::ensure!(!(spread && nets.is_some()), "--spread moves footprints and does not combine with --nets (or [route] nets)");
+    let entry = &wrap_placement(entry, spread, rubber_band);
     let nets_re = nets.as_deref().map(rx).transpose()?;
 
     // where the result goes (checked before any work: a lock or a bad target fails fast)
@@ -207,6 +243,7 @@ pub fn run(g: &Global, a: RouteArgs) -> anyhow::Result<i32> {
     let picked = picked_entry(&preset, pads);
 
     // 3. zoo run (the arena's guarded run: same record and hash as `kopt zoo run --algo <preset>`)
+    let picked = if spread || rubber_band { format!("{}{picked}{}", if spread { "spread-place -> " } else { "" }, if rubber_band { " -> rubber-band" } else { "" }) } else { picked };
     say(g, format!("route: preset {preset} -> {picked} ({pads} pads), budget {budget_s} = {units} units{}, seed {seed}", wall.map(|w| format!(", wall {w} s")).unwrap_or_default()));
     let rc = RunCfg { cfg: Arc::new(cfg.clone()), budget: units, wall_s: wall, never_worse };
     let ir = Arc::new(IrCache::new());
@@ -474,6 +511,25 @@ mod tests {
         assert_eq!(picked_entry("fast", 99999), "portfolio-merge-esc4-pfan-tail60");
         assert_eq!(picked_entry("classic", 1), "pathfinder-v1");
         assert_eq!(picked_entry("greedy-lee", 1), "greedy-lee");
+    }
+
+    #[test]
+    fn placement_wrap_is_identity_without_flags_and_runs_guarded_with_them() {
+        let e = registry().get("greedy-lee").unwrap();
+        let bare = wrap_placement(e, false, false);
+        assert!(Arc::ptr_eq(&bare.stage, &e.stage) && bare.name == "greedy-lee");
+        let w = wrap_placement(e, true, true);
+        assert_eq!(w.name, "spread-place+greedy-lee+rubber-band");
+        let rc = RunCfg { cfg: Arc::new(crate::config::Config::default()), budget: 20_000_000, wall_s: None, never_worse: NeverWorse::Soft };
+        for (name, m) in fixtures::all() {
+            let b = Board::new(m);
+            let ir = Arc::new(IrCache::new());
+            let (rec, out, _) = arena::run_one(&w, name, &b, 0, &rc, &ir);
+            assert!(!rec.failed, "{name}: {:?}", rec.events);
+            assert_eq!(rec.score.illegal, 0, "{name}");
+            let (_, ev) = crate::zoo::guard::legality(&b, &out, &crate::zoo::Ctx::plain(0).rules(&out));
+            assert!(ev.is_empty(), "{name}: {ev:?}");
+        }
     }
 
     #[test]

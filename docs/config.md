@@ -54,7 +54,8 @@ per line (blank lines and `#` comments skipped); a relative `@file` resolves aga
 
 | section | used by | main keys |
 |---|---|---|
-| `[route]` | `kopt route` defaults | `preset` (best), `budget` (size \| auto \| number), `wall` (s), `seed`, `nets`, `never_worse` (soft \| strict \| off) |
+| `[route]` | `kopt route` defaults | `preset` (best), `budget` (size \| auto \| number), `wall` (s), `seed`, `nets`, `never_worse` (soft \| strict \| off), `spread` (false), `rubber_band` (false) |
+| `[spread]` | `spread-place` (`kopt route --spread`) | `movable`, `freeze` (reference patterns), `max_move` (2.0 mm), `step` (0.5 mm), `halo` (1.0 pitch), `wirelength_weight` (0.25), `rounds` (24), `max_net_pads` (16) |
 | `[rules]`, `[[rules.region]]` | rules, router | `dru_clearance` (netclass \| max), `derive_regions`, `derive_perimeter`, `derive_via`; regions: `name`, `nets`, `footprints`, `rect`, `layers`, `width`, `clearance`, `margin`, `via`, `vip`, `escape_layers`, `escape_rows` |
 | `[score]` | fast scorer | `fills` (stale \| delta \| full) |
 | `[fine_escape]` | `fine-escape*` stages | `nets`, `hard_nets`, `soft_nets`, `protect_nets`, `protect_vias`, `reduce_vias.*` |
