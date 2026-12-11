@@ -26,6 +26,8 @@ use crate::geom::{Shape, P};
 use crate::model::{Footprint, Model, Track};
 use crate::obstacles::{pad_items, Item, Obstacles};
 use crate::route::general::Move;
+#[cfg(test)]
+use crate::route::general::Edits;
 use crate::rules::Rules;
 use crate::zoo::apply::move_footprint;
 use crate::zoo::stages::spread::{bx_gap, bx_union, courtyard_rings, eligible_by, fp_box, has_drill, pitch_of, placement_legal, Bx, TOL};
@@ -134,9 +136,25 @@ pub fn norm_rot(deg: f64) -> f64 {
     r
 }
 
-/// The move that puts `f0` at `pose`.
+/// A coordinate the writer keeps as it is. `zoo::apply::iu` (pcbnew's `FromMM`) truncates to whole nanometres and
+/// is not idempotent: about one value in a hundred loses another nanometre on a second pass. A placement is applied
+/// twice (the stage's board, then the write-back's move to that board's position), so the stages only use positions
+/// that are fixed points of `iu`: else the write-back self-check finds the part 1 nm off.
+pub fn stable(v: f64) -> f64 {
+    let mut x = crate::zoo::apply::iu(v);
+    for _ in 0..8 {
+        let y = crate::zoo::apply::iu(x);
+        if y == x {
+            break;
+        }
+        x = y;
+    }
+    x
+}
+
+/// The move that puts `f0` at `pose` (at coordinates the writer keeps: `stable`).
 pub fn move_of(f0: &Footprint, pose: Pose) -> Move {
-    Move { reference: f0.reference.clone(), x: f0.x + pose.d.0, y: f0.y + pose.d.1, rot: if pose.k % 4 == 0 { f0.rot } else { norm_rot(f0.rot + 90.0 * f64::from(pose.k % 4)) }, side: f0.side.clone() }
+    Move { reference: f0.reference.clone(), x: stable(f0.x + pose.d.0), y: stable(f0.y + pose.d.1), rot: if pose.k % 4 == 0 { f0.rot } else { norm_rot(f0.rot + 90.0 * f64::from(pose.k % 4)) }, side: f0.side.clone() }
 }
 
 /// `f0` at `pose`, moved exactly as `Model::apply` moves it (nanometre truncation included).
@@ -529,6 +547,41 @@ mod tests {
         assert!((pen - 0.25).abs() < 1e-12);
         assert_eq!(halo_pen(0, bx[0], &bx, &[false, true, false], &[false, false, false], &[0.4, 0.4, 0.4]), 0.0, "other side");
         assert!(halo_pen(0, bx[0], &bx, &[false, true, false], &[false, true, false], &[0.4, 0.4, 0.4]) > 0.0, "a drilled part is on both sides");
+    }
+
+    /// Positions are fixed points of the writer's truncation, so a placed board written back and applied again is
+    /// the same board (regression: 4 of 366 parts of a real board came out 1 nm off the candidate).
+    #[test]
+    fn placed_positions_survive_the_write_back() {
+        use crate::zoo::apply::iu;
+        let mut unstable = 0;
+        for k in 0..20_000 {
+            let v = 60.0 + 0.00731 * f64::from(k);
+            if iu(iu(v)) != iu(v) {
+                unstable += 1;
+            }
+            assert_eq!(iu(stable(v)), stable(v), "{v}");
+            assert!((stable(v) - v).abs() < 4e-6, "{v}");
+        }
+        assert!(unstable > 0, "the truncation is not idempotent: that is why `stable` exists");
+        // every part of a board at awkward coordinates, moved and turned: the write-back check is exact
+        let fps: Vec<serde_json::Value> = (0..60).map(|i| two(&format!("C{i}"), "100n", 10.0 + 132.95 / 7.0 * f64::from(i % 4), 5.0 + 0.8731 * f64::from(i), "A", "B")).collect();
+        let m = board(fps);
+        let b = crate::zoo::Board::new(m);
+        let cu = b.model().layer_names();
+        let pose_of = |f: &Footprint| {
+            let i: usize = f.reference[1..].parse().unwrap();
+            Pose { d: (0.123457 * i as f64, -0.045679 * i as f64), k: (i % 4) as u8 }
+        };
+        let mv: Vec<Move> = b.model().footprints.iter().map(|f| move_of(f, pose_of(f))).collect();
+        let out = b.try_apply(&Edits { engine: "t".into(), rip_mode: "none".into(), moves: mv, ..Default::default() }).unwrap();
+        for (f0, f1) in b.model().footprints.iter().zip(&out.model().footprints) {
+            let want = posed(f0, pose_of(f0), &cu);
+            assert_eq!((f1.x, f1.y, f1.rot), (want.x, want.y, want.rot), "{}", f0.reference);
+        }
+        let (ed, _) = crate::zoo::writeback::writeback(b.model(), out.model());
+        assert_eq!(ed.moves.len(), 59);
+        assert_eq!(crate::zoo::writeback::check(b.model(), out.model(), &ed)["moved"], serde_json::json!(0));
     }
 
     #[test]

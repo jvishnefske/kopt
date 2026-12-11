@@ -33,9 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::geom::{dist, P};
 use crate::model::{Footprint, Model, Track};
 use crate::obstacles::{pad_items, track_shape, Item};
-use crate::placement::{item_box, items_clash, on_pad, posed, posed_points, reach, track_item, PlaceParams, Pose, World};
+use crate::placement::{item_box, items_clash, on_pad, posed, posed_points, reach, stable, track_item, PlaceParams, Pose, World};
 use crate::rules::Rules;
-use crate::zoo::apply::iu;
 use crate::zoo::canon::track_uuid;
 use crate::zoo::registry::Registry;
 use crate::zoo::stages::place_opt::{anchor_moves, anchors, clip, DIRS, TRIES};
@@ -114,7 +113,7 @@ impl<'a> Eng<'a> {
             let d = (f.pads[pi].x - self.cur[i].pads[pi].x, f.pads[pi].y - self.cur[i].pads[pi].y);
             let t = out.entry(ti).or_insert_with(|| self.tracks[ti].clone());
             let q = if end == 0 { &mut t.a } else { &mut t.b };
-            *q = (iu(q.0 + d.0), iu(q.1 + d.1));
+            *q = (stable(q.0 + d.0), stable(q.1 + d.1));
         }
         if out.values().any(|t| dist(t.a, t.b) < 1e-6) {
             return None;
