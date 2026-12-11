@@ -28,8 +28,10 @@
 //!
 //! Every accepted move lowers the real cost, so the result is never worse in cost; a part never ends further than
 //! `max_move` from where it started. Deterministic: no randomness, no threads, ordered containers. **Never worse**
-//! in connectivity as `spread-place`: when the fast scorer finds a net with more missing connections, the parts of
-//! those nets are frozen and the search runs again (at most 3 times), else the input is returned.
+//! in connectivity as `spread-place`: when the fast scorer finds a net with more missing connections, the moved
+//! parts of those nets go back to where they started (with any moved part that is not legal next to them), and
+//! the board is scored again (at most 8 times), else the input is returned. When none of a worse net's parts
+//! moved, a moved part of another net cut its zone fill: those parts are found by halving and go back.
 
 use std::collections::BTreeSet;
 
@@ -43,7 +45,7 @@ use crate::zoo::registry::Registry;
 use crate::zoo::stages::spread::{bx_gap, fp_box, Bx};
 use crate::zoo::{cost_units, score, Board, Ctx, Kind, Stage};
 
-/// Attempts of the never-worse loop (freeze the footprints of nets that got worse, search again).
+/// Attempts of the never-worse loop (put the footprints of nets that got worse back, score again).
 const ATTEMPTS: usize = 8;
 /// Best candidates of a part whose legality is checked before giving up on it for the pass.
 pub(crate) const TRIES: usize = 64;
@@ -195,13 +197,47 @@ impl<'a> Eng<'a> {
         let (ok, work) = self.w.legal(i, &f, &its, &Placed { cur: &self.cur, items: &self.items, bx: &self.bx }, self.rules);
         self.ctx.budget.spend(work);
         if ok {
-            self.bx[i] = fp_box(&f, &self.w.cu);
-            self.pts[i] = f.pads.iter().map(|p| (p.x, p.y)).chain(std::iter::once((f.x, f.y))).collect();
-            self.items[i] = its;
-            self.cur[i] = f;
-            self.pose[i] = pose;
+            self.put(i, f, its, pose);
         }
         ok
+    }
+
+    fn put(&mut self, i: usize, f: Footprint, its: Vec<Item>, pose: Pose) {
+        self.bx[i] = fp_box(&f, &self.w.cu);
+        self.pts[i] = f.pads.iter().map(|p| (p.x, p.y)).chain(std::iter::once((f.x, f.y))).collect();
+        self.items[i] = its;
+        self.cur[i] = f;
+        self.pose[i] = pose;
+    }
+
+    /// Put the footprints `hold` back where they started, and with them every moved footprint that is not legal
+    /// next to one put back (its start is legal there: the input was). They are held from then on. Returns how
+    /// many went back.
+    fn revert(&mut self, hold: &BTreeSet<usize>) -> usize {
+        let mut back: Vec<usize> = hold.iter().copied().collect();
+        let mut n = 0;
+        while !back.is_empty() {
+            for &i in &back {
+                self.tryable[i] = false;
+                if !self.pose[i].is_start() {
+                    let f = self.w.f0[i].clone();
+                    let its = self.w.items_of(&f);
+                    self.put(i, f, its, Pose::default());
+                    n += 1;
+                }
+            }
+            back.clear();
+            for j in 0..self.n() {
+                if !self.pose[j].is_start() {
+                    let (ok, work) = self.w.legal(j, &self.cur[j], &self.items[j], &Placed { cur: &self.cur, items: &self.items, bx: &self.bx }, self.rules);
+                    self.ctx.budget.spend(work);
+                    if !ok {
+                        back.push(j);
+                    }
+                }
+            }
+        }
+        n
     }
 
     /// The best of `cands` for footprint `i`: those that lower the cost, best first; the first legal one is kept.
@@ -418,29 +454,14 @@ impl<'a> Eng<'a> {
     }
 }
 
-struct Found {
-    moves: Vec<(usize, Pose)>,
-    stats: serde_json::Value,
-}
-
-/// One search from the input with `frozen` footprints held.
-fn search(b: &Board, ctx: &Ctx, p: &PlaceParams, rules: &Rules, frozen: &BTreeSet<usize>, reserve: u64) -> anyhow::Result<Found> {
-    let m = b.model();
-    let w = World::new(m, rules, &ctx.cfg, p, &|_| false, &|_| false)?;
-    ctx.budget.spend(cost_units(b));
+/// The search state at the input placement: every movable footprint that is legal where it is may be tried.
+fn engine<'a>(m: &crate::model::Model, ctx: &'a Ctx, p: &'a PlaceParams, rules: &'a Rules, reserve: u64, w: World) -> Eng<'a> {
     let n = m.footprints.len();
-    let none = |why: &str, w: &World| Found { moves: vec![], stats: serde_json::json!({"why": why, "perimeter": w.per.source, "outline_closed": w.per.closed(), "loops": w.detected.loops.len()}) };
-    if !w.per.closed() {
-        return Ok(none("the board outline is open or missing", &w));
-    }
-    if !w.mov.iter().any(|&x| x) {
-        return Ok(none("no movable footprint", &w));
-    }
     let cur = w.f0.clone();
     let items: Vec<Vec<Item>> = cur.iter().map(|f| w.items_of(f)).collect();
     let bx = w.box0.clone();
     let pts = crate::placement::model_points(m);
-    let tryable: Vec<bool> = (0..n).map(|i| w.mov[i] && !frozen.contains(&i)).collect();
+    let tryable: Vec<bool> = w.mov.clone();
     let mut e = Eng { ctx, p, rules, w, cur, items, bx, pts, pose: vec![Pose::default(); n], tryable, reserve, accepted: [0; 3] };
     // a footprint moves only from a legal place
     for i in 0..n {
@@ -450,6 +471,26 @@ fn search(b: &Board, ctx: &Ctx, p: &PlaceParams, rules: &Rules, frozen: &BTreeSe
             e.tryable[i] = ok;
         }
     }
+    e
+}
+
+/// The search from the input, and its never-worse loop (module doc): the board to return.
+fn search(b: &Board, ctx: &Ctx, p: &PlaceParams, rules: &Rules, reserve: u64, name: &str) -> anyhow::Result<Board> {
+    let m = b.model();
+    let w = World::new(m, rules, &ctx.cfg, p, &|_| false, &|_| false)?;
+    ctx.budget.spend(cost_units(b));
+    let n = m.footprints.len();
+    let none = |why: &str, w: &World| {
+        ctx.event(name, "place", serde_json::json!({"why": why, "perimeter": w.per.source, "outline_closed": w.per.closed(), "loops": w.detected.loops.len(), "moved": 0}));
+        Ok(b.clone())
+    };
+    if !w.per.closed() {
+        return none("the board outline is open or missing", &w);
+    }
+    if !w.mov.iter().any(|&x| x) {
+        return none("no movable footprint", &w);
+    }
+    let mut e = engine(m, ctx, p, rules, reserve, w);
     let tryable = e.tryable.iter().filter(|&&x| x).count();
     let (c0, wl0, lc0) = (e.full_cost(), e.w.cost.wirelength(&e.pts), e.w.cost.loops_cost(&e.pts));
     if p.extra_space > 1.0 + 1e-9 && e.live() {
@@ -461,17 +502,49 @@ fn search(b: &Board, ctx: &Ctx, p: &PlaceParams, rules: &Rules, frozen: &BTreeSe
             break;
         }
     }
-    let (c1, wl1, lc1) = (e.full_cost(), e.w.cost.wirelength(&e.pts), e.w.cost.loops_cost(&e.pts));
+    let s_in = score::fast(b, ctx);
     let r3 = |v: f64| (v * 1000.0).round() / 1000.0 + 0.0;
-    let moves: Vec<(usize, Pose)> = if c1 <= c0 + 1e-9 { (0..n).filter(|&i| !e.pose[i].is_start()).map(|i| (i, e.pose[i])).collect() } else { vec![] };
-    let stats = serde_json::json!({
-        "movable": e.w.mov.iter().filter(|&&x| x).count(), "tryable": tryable, "moved": moves.len(), "rotated": moves.iter().filter(|m| m.1.k % 4 != 0).count(),
-        "total_mm": r3(moves.iter().map(|m| m.1.dist()).sum::<f64>()), "max_mm": r3(moves.iter().map(|m| m.1.dist()).fold(0.0, f64::max)),
-        "cost": [r3(c0), r3(c1)], "wirelength_mm": [r3(wl0), r3(wl1)], "loops_cost": [r3(lc0), r3(lc1)], "loops": e.w.cost.loops.len(), "loops_board": e.w.detected.loops.len(),
-        "accepted": {"extra_space": e.accepted[0], "legalize": e.accepted[1], "refine": e.accepted[2]},
-        "perimeter": e.w.per.source, "edge_parts": e.w.edge.len(), "extra_space": p.extra_space, "max_move": p.max_move,
-    });
-    Ok(Found { moves, stats })
+    let mut reverted = 0;
+    for attempt in 0..ATTEMPTS {
+        let (c1, wl1, lc1) = (e.full_cost(), e.w.cost.wirelength(&e.pts), e.w.cost.loops_cost(&e.pts));
+        // (after a revert the remaining moves were not chosen for the layout they are left in: the cost is checked)
+        let moves: Vec<(usize, Pose)> = if c1 <= c0 + 1e-9 { (0..n).filter(|&i| !e.pose[i].is_start()).map(|i| (i, e.pose[i])).collect() } else { vec![] };
+        let mut kv = serde_json::json!({
+            "attempt": attempt, "reverted": reverted,
+            "movable": e.w.mov.iter().filter(|&&x| x).count(), "tryable": tryable, "moved": moves.len(), "rotated": moves.iter().filter(|m| !m.1.k.is_multiple_of(4)).count(),
+            "total_mm": r3(moves.iter().map(|m| m.1.dist()).sum::<f64>()), "max_mm": r3(moves.iter().map(|m| m.1.dist()).fold(0.0, f64::max)),
+            "cost": [r3(c0), r3(c1)], "wirelength_mm": [r3(wl0), r3(wl1)], "loops_cost": [r3(lc0), r3(lc1)], "loops": e.w.cost.loops.len(), "loops_board": e.w.detected.loops.len(),
+            "accepted": {"extra_space": e.accepted[0], "legalize": e.accepted[1], "refine": e.accepted[2]},
+            "perimeter": e.w.per.source, "edge_parts": e.w.edge.len(), "extra_space": p.extra_space, "max_move": p.max_move,
+        });
+        if moves.is_empty() {
+            ctx.event(name, "place", kv);
+            return Ok(b.clone());
+        }
+        let out = b.try_apply(&edits_of(&m.footprints, &moves))?;
+        let s_out = score::fast(&out, ctx);
+        let worse: BTreeSet<&String> = s_out.per_net.iter().filter(|(n, u)| **u > s_in.per_net.get(*n).copied().unwrap_or(0)).map(|(n, _)| n).collect();
+        kv["worse_nets"] = serde_json::json!(worse.len());
+        kv["worse"] = serde_json::json!(worse.iter().take(8).map(|n| format!("{n}: {} -> {}", s_in.per_net.get(*n).copied().unwrap_or(0), s_out.per_net[*n])).collect::<Vec<_>>());
+        ctx.event(name, "place", kv);
+        if worse.is_empty() && s_out.unrouted <= s_in.unrouted {
+            return Ok(out);
+        }
+        // the moved parts of the worse nets go back
+        let mut hold: BTreeSet<usize> = moves.iter().map(|x| x.0).filter(|&i| m.footprints[i].pads.iter().any(|pd| worse.contains(&pd.net))).collect();
+        if hold.is_empty() {
+            // none of them moved: a moved part of another net cut that net's zone fill (the scorer refills around
+            // changed copper). Among the moved parts that are, or were, over such a zone, find the ones that do it.
+            let over = over_zones(m, &worse, &moves);
+            let cands: Vec<(usize, Pose)> = moves.iter().copied().filter(|x| over.contains(&x.0)).collect();
+            hold.extend(culprits(b, ctx, &s_in, &worse, cands, reserve)?);
+        }
+        if hold.is_empty() || ctx.budget.remaining() <= reserve + cost_units(b) {
+            break;
+        }
+        reverted += e.revert(&hold);
+    }
+    Ok(b.clone())
 }
 
 fn edits_of(f0: &[Footprint], mv: &[(usize, Pose)]) -> Edits {
@@ -491,8 +564,10 @@ pub(crate) fn over_zones(m: &crate::model::Model, nets: &BTreeSet<&String>, move
 }
 
 /// Among the moves `cands`, which together make a net of `nets` worse, a small set that does so alone: delta
-/// debugging by halves with the fast scorer (a half that is bad alone replaces the set; when neither half is, the
-/// moves interact and the whole set is returned). The boards scored here are only diagnosed, never returned.
+/// debugging (ddmin) with the fast scorer. The set is cut into chunks; a chunk that is bad alone replaces the set,
+/// else a chunk whose removal leaves the rest bad is dropped, else the chunks are halved; it ends when no single
+/// move can be dropped or the budget is down to the reserve. The boards scored here are only diagnosed, never
+/// returned.
 fn culprits(b: &Board, ctx: &Ctx, s_in: &score::Score, nets: &BTreeSet<&String>, cands: Vec<(usize, Pose)>, reserve: u64) -> anyhow::Result<Vec<usize>> {
     let m = b.model();
     let bad = |sub: &[(usize, Pose)]| -> anyhow::Result<bool> {
@@ -501,15 +576,37 @@ fn culprits(b: &Board, ctx: &Ctx, s_in: &score::Score, nets: &BTreeSet<&String>,
         Ok(nets.iter().any(|n| s.per_net.get(*n).copied().unwrap_or(0) > s_in.per_net.get(*n).copied().unwrap_or(0)))
     };
     let mut set = cands;
-    while set.len() > 1 && ctx.budget.remaining() > reserve + 4 * cost_units(b) {
-        let (lo, hi) = set.split_at(set.len() / 2);
-        if bad(lo)? {
-            set = lo.to_vec();
-        } else if bad(hi)? {
-            set = hi.to_vec();
-        } else {
+    let mut parts = 2;
+    'outer: while set.len() > 1 {
+        let size = set.len().div_ceil(parts);
+        let chunks: Vec<Vec<(usize, Pose)>> = set.chunks(size).map(|c| c.to_vec()).collect();
+        for c in &chunks {
+            if ctx.budget.remaining() <= reserve + 4 * cost_units(b) {
+                break 'outer;
+            }
+            if bad(c)? {
+                set = c.clone();
+                parts = 2;
+                continue 'outer;
+            }
+        }
+        if chunks.len() > 2 {
+            for k in 0..chunks.len() {
+                if ctx.budget.remaining() <= reserve + 4 * cost_units(b) {
+                    break 'outer;
+                }
+                let rest: Vec<(usize, Pose)> = chunks.iter().enumerate().filter(|x| x.0 != k).flat_map(|x| x.1.iter().copied()).collect();
+                if bad(&rest)? {
+                    set = rest;
+                    parts = (parts - 1).max(2);
+                    continue 'outer;
+                }
+            }
+        }
+        if size == 1 {
             break;
         }
+        parts = (parts * 2).min(set.len());
     }
     Ok(set.into_iter().map(|x| x.0).collect())
 }
@@ -526,43 +623,7 @@ pub fn place(b: &Board, ctx: &Ctx, p: &PlaceParams, name: &str) -> anyhow::Resul
         return Ok(b.clone());
     }
     let rules = ctx.rules(b);
-    let s_in = score::fast(b, ctx);
-    let mut frozen: BTreeSet<usize> = BTreeSet::new();
-    for attempt in 0..ATTEMPTS {
-        let found = search(b, ctx, p, &rules, &frozen, reserve)?;
-        let mut kv = found.stats;
-        kv["attempt"] = serde_json::json!(attempt);
-        if found.moves.is_empty() {
-            ctx.event(name, "place", kv);
-            return Ok(b.clone());
-        }
-        let out = b.try_apply(&edits_of(&m.footprints, &found.moves))?;
-        let s_out = score::fast(&out, ctx);
-        let worse: BTreeSet<&String> = s_out.per_net.iter().filter(|(n, u)| **u > s_in.per_net.get(*n).copied().unwrap_or(0)).map(|(n, _)| n).collect();
-        kv["worse_nets"] = serde_json::json!(worse.len());
-        kv["worse"] = serde_json::json!(worse.iter().take(8).map(|n| format!("{n}: {} -> {}", s_in.per_net.get(*n).copied().unwrap_or(0), s_out.per_net[*n])).collect::<Vec<_>>());
-        ctx.event(name, "place", kv);
-        if worse.is_empty() && s_out.unrouted <= s_in.unrouted {
-            return Ok(out);
-        }
-        let before = frozen.len();
-        for &(i, _) in &found.moves {
-            if m.footprints[i].pads.iter().any(|pd| worse.contains(&pd.net)) {
-                frozen.insert(i);
-            }
-        }
-        if frozen.len() == before {
-            // no part of a worse net moved: a moved part of another net cut that net's zone fill (the scorer
-            // refills around changed copper). Hold every moved part that is, or was, over a zone of a worse net.
-            let over = over_zones(m, &worse, &found.moves);
-            let cands: Vec<(usize, Pose)> = found.moves.iter().copied().filter(|x| over.contains(&x.0)).collect();
-            frozen.extend(culprits(b, ctx, &s_in, &worse, cands, reserve)?);
-        }
-        if frozen.len() == before || ctx.budget.remaining() <= reserve + cost_units(b) {
-            break;
-        }
-    }
-    Ok(b.clone())
+    search(b, ctx, p, &rules, reserve, name)
 }
 
 // ------------------------------------------------------------------------------------------------ tests
@@ -858,6 +919,32 @@ pub(crate) mod tests {
         assert!(over_zones(&m, &BTreeSet::new(), &moves).is_empty());
     }
 
+    /// Parts put back take with them the moved parts that are not legal next to them, and stay held.
+    #[test]
+    fn revert_cascades_to_what_is_no_longer_legal() {
+        let b = Board::new(board(vec![two("C1", "100n", 10.0, 10.0, "A", "B"), two("C2", "100n", 20.0, 10.0, "A", "B"), two("C3", "100n", 30.0, 30.0, "A", "B")]));
+        let c = cfg("[place]\nmax_move = 40\nmovable = '.*'\n");
+        let ctx = Ctx::new(c, 0, Budget::new(200_000_000, None));
+        let p = PlaceParams::new(&ctx.cfg).unwrap();
+        let rules = ctx.rules(&b);
+        let w = World::new(b.model(), &rules, &ctx.cfg, &p, &|_| false, &|_| false).unwrap();
+        let mut e = engine(b.model(), &ctx, &p, &rules, 0, w);
+        assert_eq!(e.tryable, vec![true, true, true]);
+        // C1 leaves, C2 takes its place, C3 moves somewhere free
+        assert!(e.accept(0, Pose { d: (0.0, 10.0), k: 0 }));
+        assert!(e.accept(1, Pose { d: (-10.0, 0.0), k: 0 }));
+        assert!(e.accept(2, Pose { d: (2.0, 0.0), k: 1 }));
+        // C1 cannot go back by a move while C2 is there
+        assert!(!e.accept(0, Pose::default()));
+        assert_eq!(e.revert(&BTreeSet::from([0])), 2, "C1, and C2 which sat on its start");
+        assert!(e.pose[0].is_start() && e.pose[1].is_start() && !e.pose[2].is_start());
+        assert_eq!(e.tryable, vec![false, false, true]);
+        assert_eq!((e.cur[0].x, e.cur[1].x, e.cur[2].x), (10.0, 20.0, 32.0));
+        assert_eq!(e.pts[1][0], (b.model().footprints[1].pads[0].x, b.model().footprints[1].pads[0].y));
+        // a part that did not move is only held
+        assert_eq!(e.revert(&BTreeSet::from([1])), 0);
+    }
+
     /// The one move that breaks a net is found among harmless ones; moves that only break it together come back
     /// whole.
     #[test]
@@ -878,9 +965,13 @@ pub(crate) mod tests {
         }
         let nets = BTreeSet::from([&net]);
         assert_eq!(culprits(&b, &ctx, &s_in, &nets, cands.clone(), 0).unwrap(), vec![on_net[1]]);
-        // nothing in the set is bad: no half is, the set comes back as it is
+        // nothing in the set is bad: no chunk is, nothing can be dropped, the set comes back as it is
         let harmless: Vec<(usize, Pose)> = cands.iter().copied().filter(|x| x.1 == still).take(4).collect();
         assert_eq!(culprits(&b, &ctx, &s_in, &nets, harmless.clone(), 0).unwrap().len(), harmless.len());
+        // both parts of the net leave their track: either move alone is bad, the set is cut down to one of them
+        let both: Vec<(usize, Pose)> = (0..m.footprints.len()).map(|i| (i, if on_net.contains(&i) { away } else { still })).collect();
+        let got = culprits(&b, &ctx, &s_in, &nets, both, 0).unwrap();
+        assert!(got.len() == 1 && on_net.contains(&got[0]), "{got:?}");
         // without budget nothing is scored
         let poor = Ctx::new(Config::default(), 0, Budget::new(10, None));
         assert_eq!(culprits(&b, &poor, &s_in, &nets, cands.clone(), 0).unwrap().len(), cands.len());
