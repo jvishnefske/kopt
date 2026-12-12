@@ -54,8 +54,11 @@ per line (blank lines and `#` comments skipped); a relative `@file` resolves aga
 
 | section | used by | main keys |
 |---|---|---|
-| `[route]` | `kopt route` defaults | `preset` (best), `budget` (size \| auto \| number), `wall` (s), `seed`, `nets`, `never_worse` (soft \| strict \| off), `spread` (false), `rubber_band` (false) |
+| `[route]` | `kopt route` defaults | `preset` (best), `budget` (size \| auto \| number), `wall` (s), `seed`, `nets`, `never_worse` (soft \| strict \| off), `spread` (false), `rubber_band` (false), `place` (false), `rubber_band_parts` (false) |
 | `[spread]` | `spread-place` (`kopt route --spread`) | `movable`, `freeze` (reference patterns), `max_move` (2.0 mm), `step` (0.5 mm), `halo` (1.0 pitch), `wirelength_weight` (0.25), `rounds` (24), `max_net_pads` (16) |
+| `[place]` | `place-opt` (`kopt place`, `kopt route --place`), `rubber-band-parts` | `movable` (default `[gate] movable`, else `(C\|R\|L\|FB\|D\|TP)\d+`), `freeze`, `max_move` (default `[gate] max_move`), `step` (0.5 mm), `rotate` (false), `extra_space` (1.5; 1 = off), `halo` (0.5 pitch), `wirelength_weight` (0.25), `rounds` (24), `max_net_pads` (16), `edge_slide` (false), `band_max_move` (min of `max_move` and 1.0 mm), `band_input_copper` (false) |
+| `[loops]`, `[[loops.loop]]` | critical loops: placement cost, `kopt check loops` | `detect` (true), `connector_weight` (4), `bypass_weight` (3), `converter_weight` (6), `area_weight` (0.25), `ground`, `power`, `connectors`, `tvs`, `ignore` (patterns), `bulk_min_uf` (10), `bypass_reach` (25 mm), `fb_keepaway` (3 mm), `max_net_pads` (24); loops: `name`, `nodes` (`REF.PAD` or `REF`), `weight`, `closed` |
+| `[perimeter]` | board perimeter detector, `kopt check perimeter` | `gap` (0.05 mm), `edge_margin` (0.5 mm), `connectors` (pattern) |
 | `[rules]`, `[[rules.region]]` | rules, router | `dru_clearance` (netclass \| max), `derive_regions`, `derive_perimeter`, `derive_via`; regions: `name`, `nets`, `footprints`, `rect`, `layers`, `width`, `clearance`, `margin`, `via`, `vip`, `escape_layers`, `escape_rows` |
 | `[score]` | fast scorer | `fills` (stale \| delta \| full) |
 | `[fine_escape]` | `fine-escape*` stages | `nets`, `hard_nets`, `soft_nets`, `protect_nets`, `protect_vias`, `reduce_vias.*` |

@@ -14,7 +14,7 @@ JSON object on stdout; progress goes to stderr (`-q` silences it).
 HEAD
 "$K" --help
 echo '```'
-for c in route check gate inspect init config tune; do h $c; done
+for c in route place check gate inspect init config tune; do h $c; done
 h power; for c in rules widen strips pour; do h power $c; done
 h zoo; for c in list run score battle writeback; do h zoo $c; done
 echo

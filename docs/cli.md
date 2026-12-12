@@ -11,6 +11,7 @@ Usage: kopt [OPTIONS] <COMMAND>
 
 Commands:
   route    route a board end to end: extract, zoo preset, write-back, KiCad refill, DRC / unrouted gate
+  place    optimise the placement: extra-space pre-optimisation, critical loops (connector protection, bypass capacitors, converters), exact legality inside the detected board perimeter; KiCad-gated write-back
   check    run named checks on a board (default: all = drc, parity, unrouted)
   gate     hand-off gate of a final board against its base ([gate] checks; port of scripts/final_gate.py)
   inspect  what kopt sees on a board: layers, nets, rules, derived regions, fast score; tool locations
@@ -67,6 +68,45 @@ Options:
       --keep-work                    
       --spread                       spread movable footprints apart before routing (`spread-place`; options in [spread]; default [route] spread)
       --rubber-band                  rubber-band the new tracks after routing (`rubber-band`: taut any-angle string pulling, clearances kept; default [route] rubber_band)
+      --place                        optimise the placement before routing (`place-opt`: extra-space pre-optimisation, critical loops; options in [place] / [loops]; default [route] place)
+      --rubber-band-parts            after routing, rubber-band the components too (`rubber-band-parts`: movable parts slide to shorten their new tracks and critical loops, the tracks follow; then the tracks again; implies --rubber-band; default [route] rubber_band_parts)
+  -h, --help                         Print help
+  -V, --version                      Print version
+```
+
+## `kopt place`
+
+```text
+optimise the placement: extra-space pre-optimisation, critical loops (connector protection, bypass capacitors, converters), exact legality inside the detected board perimeter; KiCad-gated write-back
+
+Usage: kopt place [OPTIONS] <BOARD>
+
+Arguments:
+  <BOARD>  the board (.kicad_pcb, .kicad_pro or project directory)
+
+Options:
+      --config <CONFIG>              kopt.toml (default: <board dir>/kopt.toml when it exists)
+      --max-move <MAX_MOVE>          largest distance of a part from where it is, mm (default [place] max_move, else [gate] max_move)
+      --kicad-cli <KICAD_CLI>        kicad-cli executable (default: $KICAD_CLI, PATH, KiCad installs, nix)
+      --rotate                       also try the other 90 degree orientations (default [place] rotate)
+      --extra-space <EXTRA_SPACE>    extra space of the pre-optimisation: the board is virtually enlarged by this factor while the parts sort themselves, then compacted and legalised; 1 = off (default [place] extra_space, else 1.5)
+      --kicad-python <KICAD_PYTHON>  a Python that imports pcbnew (default: $KICAD_PYTHON, the kopt flake env, derived from kicad-cli)
+      --movable <MOVABLE>            only these footprints may move (anchored regex on the reference; default [place] movable)
+      --trust-project-config         honour tool locations ([kicad] cli / python / pythonpath) from an auto-discovered project kopt.toml (by default only --config FILE, the user config ~/.config/kopt/config.toml and the environment may name programs)
+      --budget <BUDGET>              work units: size (default), auto or a number such as 2e8
+      --json                         one JSON object on stdout instead of text
+  -q, --quiet                        no progress on stderr
+      --time <TIME>                  wall-clock deadline (90, 60s, 2m)
+      --seed <SEED>                  
+      --out <OUT>                    write the placed board here (never the input)
+      --in-place                     replace the input board (a backup is kept)
+      --force                        write even when KiCad holds a lock on the target, and even when the gate fails
+      --emit-edits <EMIT_EDITS>      also write the write-back edits JSON (the footprint moves) here
+      --no-apply                     stop after the report: no board is written (a dry run)
+      --no-gate                      skip the KiCad gate (DRC / unrouted)
+      --report <REPORT>              also write the placement report (moves, loops before / after, perimeter, usage) as JSON here
+      --work <WORK>                  work directory (kept); default a temp dir removed on success
+      --keep-work                    
   -h, --help                         Print help
   -V, --version                      Print version
 ```

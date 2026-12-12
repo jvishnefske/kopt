@@ -156,6 +156,12 @@ pub struct Config {
     pub route: RouteCfg,
     /// `[spread]`: pre-routing placement spreading (`kopt route --spread`)
     pub spread: SpreadCfg,
+    /// placement optimisation (`kopt place`, `kopt route --place` / `--rubber-band-parts`)
+    pub place: PlaceCfg,
+    /// critical loops (connector protection, bypass capacitors, switching converters) for the placement cost
+    pub loops: LoopsCfg,
+    /// the board perimeter detector
+    pub perimeter: PerimeterCfg,
     pub gate: GateCfg,
     pub check: CheckCfg,
     pub kicad: KicadCfg,
@@ -255,11 +261,123 @@ pub struct RouteCfg {
     /// rubber-band the routed tracks afterwards (`rubber-band` stage: taut any-angle string pulling of the new
     /// copper, clearances kept; default off)
     pub rubber_band: bool,
+    /// optimise the placement before routing (`place-opt` stage: extra-space pre-optimisation, critical loops,
+    /// options in `[place]` and `[loops]`; default off)
+    pub place: bool,
+    /// after routing, rubber-band the components too (`rubber-band-parts` stage: movable parts slide to shorten
+    /// their new tracks and critical loops, the tracks follow; implies the track rubber band; default off)
+    pub rubber_band_parts: bool,
 }
 impl Default for RouteCfg {
     fn default() -> Self {
-        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into(), spread: false, rubber_band: false }
+        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into(), spread: false, rubber_band: false, place: false, rubber_band_parts: false }
     }
+}
+
+/// `[place]`: options of the placement optimisation (`kopt place`, `kopt route --place`: the `place-opt` stage;
+/// `kopt route --rubber-band-parts`: the `rubber-band-parts` stage). Every key is optional.
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlaceCfg {
+    /// only footprints whose reference matches may move (pattern; default `[gate] movable`, else
+    /// `(C|R|L|FB|D|TP)\d+`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub movable: Option<String>,
+    /// footprints that never move (pattern), on top of the locked, through-hole and already-routed ones
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub freeze: Option<String>,
+    /// largest distance of a footprint from where it was, mm (default `[gate] max_move`)
+    pub max_move: Option<f64>,
+    /// trial step, mm; halved twice when nothing fits (default 0.5)
+    pub step: Option<f64>,
+    /// also try the three other 90 degree orientations (default false: `kopt gate`'s `moves` check wants the
+    /// rotation kept)
+    pub rotate: Option<bool>,
+    /// extra space of the pre-optimisation: the board is virtually enlarged by this factor about its centre
+    /// (parts keep their size, the gaps grow) while the parts sort themselves by connectivity and critical
+    /// loops; then they are compacted back and legalised. 1 = no pre-optimisation (default 1.5)
+    pub extra_space: Option<f64>,
+    /// routing halo around a footprint, in track pitches times sqrt(pads), 1..8 (default 0.5)
+    pub halo: Option<f64>,
+    /// weight of half-perimeter wirelength (per mm) (default 0.25)
+    pub wirelength_weight: Option<f64>,
+    /// refinement passes over the movable footprints (default 24)
+    pub rounds: Option<usize>,
+    /// nets with more pads than this are left out of the wirelength (rails; default 16)
+    pub max_net_pads: Option<usize>,
+    /// let surface-mount edge connectors slide along their board edge (default false: they stay)
+    pub edge_slide: Option<bool>,
+    /// `rubber-band-parts`: largest slide of a part after routing, mm (default: the smaller of `max_move` and 1.0)
+    pub band_max_move: Option<f64>,
+    /// `rubber-band-parts`: also move parts whose pads carry tracks of the input board, and drag those tracks
+    /// (default false: only copper this run made is touched)
+    pub band_input_copper: Option<bool>,
+}
+
+/// `[loops]`: the critical-loop detection (`kopt check BOARD loops`, the placement cost). Every key is optional.
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LoopsCfg {
+    /// detect connector protection, bypass capacitors and converter loops (default true); false leaves only the
+    /// declared `[[loops.loop]]`
+    pub detect: Option<bool>,
+    /// cost weight per mm of a connector-protection distance (default 4)
+    pub connector_weight: Option<f64>,
+    /// cost weight per mm of a bypass-capacitor loop (default 3; later capacitors of a pin weigh less)
+    pub bypass_weight: Option<f64>,
+    /// cost weight per mm of a converter loop (default 6; secondary loops half of it)
+    pub converter_weight: Option<f64>,
+    /// weight of a closed loop's area (per mm^2) against its length (per mm) (default 0.25)
+    pub area_weight: Option<f64>,
+    /// ground nets (pattern; default GND, AGND, PGND, VSS, ...)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub ground: Option<String>,
+    /// power nets by name (pattern; default +3V3, VCC, VDD_x, VBUS, P24V, ...); nets with a zone or a power pin
+    /// count as well
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub power: Option<String>,
+    /// connectors by reference (pattern; default `(J|P|CN|CON|USB|X|XS|XP|RJ|SD)\d+`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub connectors: Option<String>,
+    /// TVS / ESD parts by value or footprint name (pattern; default SMBJ, SMAJ, PESD, USBLC, SM712, TPD.., ...)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub tvs: Option<String>,
+    /// parts the detection leaves out (pattern on the reference)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub ignore: Option<String>,
+    /// capacitors of at least this value are bulk, not bypass, uF (default 10)
+    pub bulk_min_uf: Option<f64>,
+    /// a capacitor further than this from every free power pin is not a bypass capacitor, mm (default 25)
+    pub bypass_reach: Option<f64>,
+    /// the feedback divider keeps this distance from the switch node, mm (default 3)
+    pub fb_keepaway: Option<f64>,
+    /// connector nets with more pads than this are not searched for protection (rails; default 24)
+    pub max_net_pads: Option<usize>,
+    /// declared loops
+    #[serde(rename = "loop")]
+    pub loops: Vec<crate::placement::loops::UserLoop>,
+}
+
+/// `[perimeter]`: the board perimeter detector (`kopt check BOARD perimeter`, placement containment).
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PerimeterCfg {
+    /// largest gap between two Edge.Cuts shape ends that still chains them, mm (default 0.05)
+    pub gap: Option<f64>,
+    /// a connector whose body is within this of the board edge is an edge connector, mm (default 0.5)
+    pub edge_margin: Option<f64>,
+    /// connectors by reference for the edge-connector detection (pattern; default as `[loops] connectors`);
+    /// `[edge_footprints]` names edge parts by footprint
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub connectors: Option<String>,
 }
 
 /// `[spread]`: options of the pre-routing placement spreading (`spread-place`, `kopt route --spread`). Every key is
@@ -928,7 +1046,9 @@ impl Config {
         if let Some(r) = f.reduce_vias.as_mut() {
             v.push(&mut r.nets);
         }
-        v.extend([&mut self.spread.movable, &mut self.spread.freeze]);
+        v.extend([&mut self.spread.movable, &mut self.spread.freeze, &mut self.place.movable, &mut self.place.freeze, &mut self.perimeter.connectors]);
+        let l = &mut self.loops;
+        v.extend([&mut l.ground, &mut l.power, &mut l.connectors, &mut l.tvs, &mut l.ignore]);
         v.extend([&mut self.route.nets, &mut self.gate.bottom_allow, &mut self.gate.movable, &mut self.side.bottom_allow]);
         v.extend(self.length.patterns_mut());
         v.push(&mut self.tune.yield_zones);
@@ -969,6 +1089,9 @@ impl Config {
         anyhow::ensure!(["minimum", "largest"].contains(&self.rules.derive_via.as_str()), "rules.derive_via = {:?}: minimum | largest", self.rules.derive_via);
         anyhow::ensure!(["soft", "strict", "off"].contains(&self.route.never_worse.as_str()), "route.never_worse = {:?}: soft | strict | off", self.route.never_worse);
         crate::zoo::stages::spread::SpreadParams::default().merged(&self.spread)?;
+        crate::placement::PlaceParams::new(self)?;
+        crate::placement::loops::LoopParams::new(self)?;
+        crate::placement::perimeter::EdgeParams::new(self)?;
         anyhow::ensure!(["kicad", "drc"].contains(&self.check.unrouted.source.as_str()), "check.unrouted.source = {:?}: kicad | drc", self.check.unrouted.source);
         crate::zoo::arena::BudgetSpec::parse(&self.route.budget)?;
         self.stackup.resolve(None)?;

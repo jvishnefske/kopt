@@ -52,7 +52,7 @@ use crate::zoo::registry::Registry;
 use crate::zoo::{cost_units, score, Board, Ctx, Kind, Stage};
 
 /// Distance tolerance of the clearance checks (as `obstacles::TOL`).
-const TOL: f64 = 1e-6;
+pub(crate) const TOL: f64 = 1e-6;
 /// Attempts of the never-worse loop (freeze the footprints of nets that got worse, search again).
 const ATTEMPTS: usize = 3;
 
@@ -137,13 +137,13 @@ impl Stage for Spread {
 
 // ------------------------------------------------------------------------------------------------ geometry
 
-type Bx = [f64; 4];
+pub(crate) type Bx = [f64; 4];
 
-fn bx_union(a: Bx, b: Bx) -> Bx {
+pub(crate) fn bx_union(a: Bx, b: Bx) -> Bx {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
-fn bx_shift(a: Bx, d: P) -> Bx {
+pub(crate) fn bx_shift(a: Bx, d: P) -> Bx {
     [a[0] + d.0, a[1] + d.1, a[2] + d.0, a[3] + d.1]
 }
 
@@ -163,7 +163,7 @@ pub fn courtyard_rings(f: &Footprint) -> Vec<Vec<P>> {
     f.courtyard.iter().map(|c| c.outer.clone()).collect()
 }
 
-fn rings_box(rs: &[Vec<P>]) -> Bx {
+pub(crate) fn rings_box(rs: &[Vec<P>]) -> Bx {
     let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
     for r in rs {
         for p in r {
@@ -174,7 +174,7 @@ fn rings_box(rs: &[Vec<P>]) -> Bx {
 }
 
 /// The box of everything a footprint occupies: courtyard (or bbox) and pad copper.
-fn fp_box(f: &Footprint, layers: &[String]) -> Bx {
+pub(crate) fn fp_box(f: &Footprint, layers: &[String]) -> Bx {
     let mut b = rings_box(&courtyard_rings(f));
     for p in &f.pads {
         for it in pad_items(f, p, layers) {
@@ -197,7 +197,7 @@ fn moved(f: &Footprint, d: P, cu: &[String]) -> Footprint {
     g
 }
 
-fn has_drill(f: &Footprint) -> bool {
+pub(crate) fn has_drill(f: &Footprint) -> bool {
     f.pads.iter().any(|p| p.drill > 0.0)
 }
 
@@ -207,7 +207,7 @@ fn inside_board(obs: &Obstacles, rings: &[Vec<P>]) -> bool {
 }
 
 /// Do two pad items of different footprints break their clearance (copper on one layer, different nets)?
-fn pads_clash(a: &Item, b: &Item, rules: &Rules) -> bool {
+pub(crate) fn pads_clash(a: &Item, b: &Item, rules: &Rules) -> bool {
     if a.layer.is_none() || a.layer != b.layer {
         return false;
     }
@@ -216,6 +216,44 @@ fn pads_clash(a: &Item, b: &Item, rules: &Rules) -> bool {
     }
     let c = rules.clr(&a.net, &b.net).max(a.clr.unwrap_or(0.0)).max(b.clr.unwrap_or(0.0));
     a.shape.distance(&b.shape) - a.r - b.r < c - TOL
+}
+
+/// Exact placement legality of footprint `f` (pad items `its`) against the static obstacles `obs` (everything that
+/// never moves) and the `others` (footprints where they are now; with their pad items when they are not in `obs`):
+/// the module doc's "Legality". `charge` is told the work of each pad-to-pad comparison (budget units). Shared by
+/// `spread-place`, `place-opt` and `rubber-band-parts`.
+pub(crate) fn placement_legal<'f>(obs: &Obstacles, rules: &Rules, cu: &[String], f: &Footprint, its: &[Item], others: impl Iterator<Item = (&'f Footprint, Option<&'f [Item]>)>, charge: &dyn Fn(u64)) -> bool {
+    let rings = courtyard_rings(f);
+    if !inside_board(obs, &rings) {
+        return false;
+    }
+    let side_cu = if f.side == "B" { "B.Cu" } else { "F.Cu" };
+    for r in &rings {
+        if !obs.keepout_ok(&Shape::Poly(r.clone(), vec![]), 0.0, Some(side_cu), "footprint") {
+            return false;
+        }
+    }
+    for it in its {
+        let Some(l) = it.layer else { continue };
+        if !obs.copper_conflicts(&it.shape, it.r, &it.net, l, rules, None, true).is_empty() {
+            return false;
+        }
+        if !obs.edge_ok(&it.shape, it.r) || !obs.keepout_ok(&it.shape, it.r, Some(&cu[l]), "pad") {
+            return false;
+        }
+    }
+    for (g, gits) in others {
+        if g.side == f.side && courtyards_overlap(&rings, &courtyard_rings(g)) {
+            return false;
+        }
+        if let Some(gits) = gits {
+            charge((its.len() * gits.len()) as u64 / 4 + 1);
+            if its.iter().any(|a| gits.iter().any(|b| pads_clash(a, b, rules))) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 // ------------------------------------------------------------------------------------------------ engine
@@ -302,39 +340,11 @@ impl<'a> Eng<'a> {
 
     /// Exact legality of footprint `i` as `f` (pad items `its`) against the board as it is now.
     fn legal(&self, i: usize, f: &Footprint, its: &[Item]) -> bool {
-        let rings = courtyard_rings(f);
         self.ctx.budget.spend(4 + 2 * its.len() as u64 + self.near[i].len() as u64);
-        if !inside_board(&self.obs, &rings) {
-            return false;
-        }
-        let side_cu = if f.side == "B" { "B.Cu" } else { "F.Cu" };
-        for r in &rings {
-            if !self.obs.keepout_ok(&Shape::Poly(r.clone(), vec![]), 0.0, Some(side_cu), "footprint") {
-                return false;
-            }
-        }
-        for it in its {
-            let Some(l) = it.layer else { continue };
-            if !self.obs.copper_conflicts(&it.shape, it.r, &it.net, l, self.rules, None, true).is_empty() {
-                return false;
-            }
-            if !self.obs.edge_ok(&it.shape, it.r) || !self.obs.keepout_ok(&it.shape, it.r, Some(&self.cu[l]), "pad") {
-                return false;
-            }
-        }
-        for &j in &self.near[i] {
-            let g = &self.cur[j];
-            if g.side == f.side && courtyards_overlap(&rings, &courtyard_rings(g)) {
-                return false;
-            }
-            if self.dynamic[j] {
-                self.ctx.budget.spend((its.len() * self.items[j].len()) as u64 / 4 + 1);
-                if its.iter().any(|a| self.items[j].iter().any(|b| pads_clash(a, b, self.rules))) {
-                    return false;
-                }
-            }
-        }
-        true
+        let others = self.near[i].iter().map(|&j| (&self.cur[j], self.dynamic[j].then(|| self.items[j].as_slice())));
+        placement_legal(&self.obs, self.rules, &self.cu, f, its, others, &|n| {
+            self.ctx.budget.spend(n);
+        })
     }
 
     fn items_of(&self, f: &Footprint) -> Vec<Item> {
@@ -391,7 +401,7 @@ impl<'a> Eng<'a> {
 
 /// The routing pitch of the board: track width plus clearance of the median net (by that sum) with pads; 0.4 mm
 /// without one.
-fn pitch_of(m: &Model, rules: &Rules) -> f64 {
+pub(crate) fn pitch_of(m: &Model, rules: &Rules) -> f64 {
     let nets: BTreeSet<&str> = m.footprints.iter().flat_map(|f| f.pads.iter().map(|p| p.net.as_str())).filter(|n| !n.is_empty()).collect();
     let mut v: Vec<f64> = nets.iter().map(|n| rules.width(n) + rules.clr(n, n)).filter(|x| x.is_finite() && *x > 0.0).collect();
     v.sort_by(f64::total_cmp);
@@ -400,6 +410,12 @@ fn pitch_of(m: &Model, rules: &Rules) -> f64 {
 
 /// Footprints that may move (module doc, "Who moves"; the start legality is checked by the engine).
 fn eligible(m: &Model, p: &SpreadParams) -> Vec<bool> {
+    eligible_by(m, p.movable.as_ref(), p.freeze.as_ref(), &|_| false)
+}
+
+/// As `eligible` for any stage: `movable` / `freeze` by reference, and `tolerate(track)` says which tracks on a
+/// footprint's pads do not hold it (a stage that drags them along). A via on a pad always holds the footprint.
+pub(crate) fn eligible_by(m: &Model, movable: Option<&Regex>, freeze: Option<&Regex>, tolerate: &dyn Fn(&crate::model::Track) -> bool) -> Vec<bool> {
     let cu = m.layer_names();
     let mut refs: BTreeMap<&str, usize> = BTreeMap::new();
     for f in &m.footprints {
@@ -420,7 +436,7 @@ fn eligible(m: &Model, p: &SpreadParams) -> Vec<bool> {
             if f.locked || f.pads.is_empty() || has_drill(f) || f.reference.is_empty() || refs[f.reference.as_str()] != 1 || !f.rule_areas.is_empty() || graphic.contains(f.reference.as_str()) {
                 return false;
             }
-            if p.movable.as_ref().map(|r| !r.is_match(&f.reference)).unwrap_or(false) || p.freeze.as_ref().map(|r| r.is_match(&f.reference)).unwrap_or(false) {
+            if movable.map(|r| !r.is_match(&f.reference)).unwrap_or(false) || freeze.map(|r| r.is_match(&f.reference)).unwrap_or(false) {
                 return false;
             }
             // no copper on its pads (a track or via of the pad's net touching the pad copper on a shared layer)
@@ -429,7 +445,7 @@ fn eligible(m: &Model, p: &SpreadParams) -> Vec<bool> {
                     let Some(l) = it.layer else { continue };
                     for &ti in by_net_t.get(pd.net.as_str()).into_iter().flatten() {
                         let t = &m.tracks[ti];
-                        if t.layer == cu[l] && track_shape(t).distance(&it.shape) <= t.w / 2.0 + it.r + TOL {
+                        if !tolerate(t) && t.layer == cu[l] && track_shape(t).distance(&it.shape) <= t.w / 2.0 + it.r + TOL {
                             return false;
                         }
                     }
