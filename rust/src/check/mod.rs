@@ -83,6 +83,8 @@ pub fn registry() -> Vec<&'static dyn Check> {
         &crate::tune::check::Length,
         &crate::power::check::Power,
         &crate::power::bom::Bom,
+        &crate::placement::check::Loops,
+        &crate::placement::check::PerimeterCheck,
     ]
 }
 

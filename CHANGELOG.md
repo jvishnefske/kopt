@@ -2,6 +2,37 @@
 
 ## 0.2.0 (unreleased)
 
+### Placement optimisation, critical loops, board perimeter
+
+- `kopt place BOARD` and `kopt route --place` (or `[route] place = true`): the `place-opt` stage optimises the
+  placement of the movable footprints (and with `[place] rotate` their 90 degree orientation). Cost: weighted
+  half-perimeter wirelength, the critical loops below, and `spread-place`'s routing halo. It first pre-optimises
+  with **extra space** (`[place] extra_space`, default 1.5: the board is virtually enlarged about its centre, parts
+  keep their size, so they sort themselves by connectivity without being jammed), then compacts the result back,
+  legalises it and refines it on the real board. Every accepted pose passes `spread-place`'s exact checks
+  (courtyards, pad clearances, keepouts) plus containment in the detected board perimeter; the result is never
+  worse for the scorer. Locked, through-hole, already-routed, `freeze` and edge-connector parts stay; nothing
+  changes side; `max_move` bounds the distance from the input position.
+- **Critical loops** (`rust/src/placement/loops.rs`, options in `[loops]`), detected from the netlist, values and
+  footprint names: connector protection (TVS / ESD parts, clamp diodes, series resistors, ferrites, fuses,
+  common-mode chokes at their connector pin), bypass capacitors (each assigned to an IC power pin, smallest value
+  first; loop capacitor - power pin - ground pin - capacitor) and switching converters (hot loop, switch node to
+  inductor, bootstrap, output and further input capacitors, feedback divider at the FB pin and away from the
+  switch node). `[[loops.loop]]` declares loops of your own. `kopt check BOARD loops` lists every loop with its
+  members, length, area and cost (text and `--json`); `kopt place` prints the same table before -> after.
+- **Board perimeter detector** (`rust/src/placement/perimeter.rs`, options in `[perimeter]`): chains the Edge.Cuts
+  shapes as drawn (lines, arcs, circles, rectangles, polygons, beziers; any order and direction, gaps up to `gap`
+  bridged) into outer boundaries and cutouts, and reports open ends with their coordinates. It is the containment
+  constraint of the placement stages, recognises edge connectors (which keep their edge), and reports how full
+  the board is. `kopt check BOARD perimeter` prints it; the outline itself is never modified. The extractor now
+  emits the shapes as `edge_shapes` (hashed only when present, so older models keep their hashes).
+- `kopt route --rubber-band-parts` (or `[route] rubber_band_parts = true`): the `rubber-band-parts` stage runs
+  after routing and `rubber-band`. Movable parts slide (translations, at most `[place] band_max_move`) toward the
+  place that shortens the tracks on their pads and their critical loops; the track ends on their pads follow;
+  `rubber-band` then runs again. Each slide is a checked transaction (placement legality, track clearances, board
+  edge, keepouts, connectivity). Only copper this run made is touched unless `[place] band_input_copper = true`.
+- All of it is off by default: without the flags `kopt route` runs exactly as before.
+
 ### Placement spreading and rubber band
 
 - `kopt route --spread` (or `[route] spread = true`): the `spread-place` stage runs before the router and moves

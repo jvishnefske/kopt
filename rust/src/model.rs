@@ -89,6 +89,14 @@ pub struct Pad {
     /// copper and to its hole (conservative where KiCad lets a smaller override win)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearance: Option<f64>,
+    /// the pin's name in the schematic symbol (`SW`, `VIN`, `FB`, ...; empty on boards made without a schematic).
+    /// Read from the extracted model for the critical-loop detection (`placement/loops.rs`); never written, so it
+    /// is not part of the board hash and a model that went through a JSON round trip has it empty.
+    #[serde(default, skip_serializing)]
+    pub pinfunction: String,
+    /// the pin's electrical type in the schematic symbol (`power_in`, `passive`, ...); as `pinfunction`
+    #[serde(default, skip_serializing)]
+    pub pintype: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -255,6 +263,24 @@ impl PartialEq for PolyH {
     }
 }
 
+/// One Edge.Cuts graphic as drawn (`Model::edge_shapes`). `kind`: `line` (start, end), `arc` (start, mid, end),
+/// `circle` (centre, with `r`), `rect` / `poly` (the corners, closed), `bezier` (start, two control points, end).
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct EdgeShape {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub pts: Vec<P>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub r: f64,
+    /// the footprint that owns the graphic (empty: a board graphic)
+    #[serde(default, rename = "ref", skip_serializing_if = "String::is_empty")]
+    pub reference: String,
+}
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct DruConstraint {
     pub kind: String,
@@ -301,6 +327,12 @@ pub struct Model {
     /// stay out of them. Empty in older models and on boards without Margin graphics.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edge_items: Vec<PolyH>,
+    /// The Edge.Cuts graphics as drawn (board and footprint shapes), for the perimeter detector
+    /// (`placement::perimeter`), which chains them itself (small gaps bridged, open ends named). `outline` is
+    /// KiCad's chaining of the same shapes. Empty in older models. Not part of the board hash (the routers do not
+    /// read it; the placement stages read the outline it yields).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edge_shapes: Vec<EdgeShape>,
     pub footprints: Vec<Footprint>,
     #[serde(default)]
     pub tracks: Vec<Track>,

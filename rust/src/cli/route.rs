@@ -32,6 +32,8 @@ use crate::zoo::arena::{self, BudgetSpec, RunCfg};
 use crate::zoo::guard::NeverWorse;
 use crate::zoo::presets;
 use crate::zoo::registry::{registry, Entry};
+use crate::zoo::stages::part_band::PartBand;
+use crate::zoo::stages::place_opt::PlaceOpt;
 use crate::zoo::stages::post_opt::PostOpt;
 use crate::zoo::stages::spread::Spread;
 use crate::zoo::{Kind, Pipeline};
@@ -91,28 +93,101 @@ pub struct RouteArgs {
     /// default [route] rubber_band)
     #[arg(long)]
     pub rubber_band: bool,
+    /// optimise the placement before routing (`place-opt`: extra-space pre-optimisation, critical loops; options in
+    /// [place] / [loops]; default [route] place)
+    #[arg(long)]
+    pub place: bool,
+    /// after routing, rubber-band the components too (`rubber-band-parts`: movable parts slide to shorten their new
+    /// tracks and critical loops, the tracks follow; then the tracks again; implies --rubber-band; default [route]
+    /// rubber_band_parts)
+    #[arg(long)]
+    pub rubber_band_parts: bool,
 }
 
 /// Budget weight of `spread-place` against the router's 95 when `--spread` wraps a preset.
 pub const SPREAD_SHARE: u64 = 5;
+/// Budget weight of `place-opt` when `--place` wraps a preset (the router gets the rest of 100).
+pub const PLACE_SHARE: u64 = 10;
 /// What the router leaves `rubber-band` when `--rubber-band` wraps a preset, in `cost_units` of its board.
 pub const RUBBER_BAND_FUND: u64 = 12;
+/// What the steps before leave `rubber-band-parts`, in `cost_units` of its board (its obstacle build, the legality
+/// guard and two fast scores take about 6 of them per attempt; the slides the rest).
+pub const PART_BAND_FUND: u64 = 64;
+
+/// What `kopt route` wraps around the preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Flow {
+    pub spread: bool,
+    pub place: bool,
+    pub rubber_band: bool,
+    pub rubber_band_parts: bool,
+    /// millimetres of `[place] max_move` that `place-opt` leaves to `rubber-band-parts` when both run
+    pub leave: f64,
+}
+
+impl Flow {
+    /// The flow of the flags (or `[route]` keys). With both `place` and `rubber_band_parts`, the part rubber band
+    /// gets `[place] band_max_move`, at most half of `[place] max_move`, and `place-opt` the rest: together they
+    /// stay within `max_move`.
+    pub fn new(cfg: &crate::config::Config, a: &RouteArgs) -> anyhow::Result<Flow> {
+        let r = &cfg.route;
+        let parts = a.rubber_band_parts || r.rubber_band_parts;
+        let place = a.place || r.place;
+        let p = crate::placement::PlaceParams::new(cfg)?;
+        let leave = if place && parts { p.band_max_move.min(p.max_move / 2.0) } else { 0.0 };
+        Ok(Flow { spread: a.spread || r.spread, place, rubber_band: a.rubber_band || r.rubber_band || parts, rubber_band_parts: parts, leave })
+    }
+
+    pub fn any(&self) -> bool {
+        self.spread || self.place || self.rubber_band || self.rubber_band_parts
+    }
+
+    /// footprints may move
+    pub fn moves_parts(&self) -> bool {
+        self.spread || self.place || self.rubber_band_parts
+    }
+
+    fn before(&self) -> String {
+        format!("{}{}", if self.spread { "spread-place+" } else { "" }, if self.place { "place-opt+" } else { "" })
+    }
+
+    fn after(&self) -> String {
+        format!("{}{}", if self.rubber_band { "+rubber-band" } else { "" }, if self.rubber_band_parts { "+rubber-band-parts+rubber-band" } else { "" })
+    }
+}
 
 /// `entry` alone, or wrapped as `spread-place` -> entry (its own seed) -> `rubber-band` (funded) when asked.
 pub fn wrap_placement(entry: &Entry, spread: bool, rubber_band: bool) -> Entry {
-    if !spread && !rubber_band {
+    wrap_flow(entry, &Flow { spread, rubber_band, ..Default::default() })
+}
+
+/// `entry` alone, or wrapped as `spread-place` -> `place-opt` -> entry (its own seed) -> `rubber-band` ->
+/// `rubber-band-parts` -> `rubber-band` (the three closing steps funded), each only when asked.
+pub fn wrap_flow(entry: &Entry, f: &Flow) -> Entry {
+    if !f.any() {
         return entry.clone();
     }
-    let name = format!("{}{}{}", if spread { "spread-place+" } else { "" }, entry.name, if rubber_band { "+rubber-band" } else { "" });
+    let name = format!("{}{}{}", f.before(), entry.name, f.after());
     let mut p = Pipeline::new(&name, Kind::Route);
-    if spread {
+    let mut left = 100;
+    if f.spread {
         p = p.then(Spread::default(), SPREAD_SHARE);
+        left -= SPREAD_SHARE;
     }
-    p = p.then_same_seed(entry.stage.clone(), 100 - SPREAD_SHARE);
-    if rubber_band {
+    if f.place {
+        p = p.then(PlaceOpt { name: "place-opt".into(), leave: f.leave }, PLACE_SHARE);
+        left -= PLACE_SHARE;
+    }
+    p = p.then_same_seed(entry.stage.clone(), left);
+    if f.rubber_band {
         p = p.then_funded(Arc::new(PostOpt::rubber_band()), RUBBER_BAND_FUND);
     }
-    Entry { name, kind: Kind::Route, algo: entry.algo, about: format!("{} with placement spreading / rubber band", entry.about), source: entry.source.clone(), stage: Arc::new(p) }
+    if f.rubber_band_parts {
+        let limit = f.place.then_some(f.leave);
+        p = p.then_funded(Arc::new(PartBand { name: "rubber-band-parts".into(), limit }), PART_BAND_FUND);
+        p = p.then_funded(Arc::new(PostOpt::rubber_band()), RUBBER_BAND_FUND);
+    }
+    Entry { name, kind: Kind::Route, algo: entry.algo, about: format!("{} with placement / rubber band stages", entry.about), source: entry.source.clone(), stage: Arc::new(p) }
 }
 
 /// The entry a preset runs on a board of `pads` pads (`best`'s size guard).
@@ -217,10 +292,10 @@ pub fn run(g: &Global, a: RouteArgs) -> anyhow::Result<i32> {
     let never_worse = <NeverWorse as clap::ValueEnum>::from_str(&nw_s, true).map_err(|e| anyhow::anyhow!("--never-worse {nw_s}: {e}"))?;
     let spec = BudgetSpec::parse(&budget_s)?;
     let entry = registry().get(&preset).ok_or_else(|| anyhow::anyhow!("unknown preset {preset:?}: best | fast | classic (or a `kopt zoo list` entry)"))?;
-    let (spread, rubber_band) = (a.spread || cfg.route.spread, a.rubber_band || cfg.route.rubber_band);
+    let flow = Flow::new(&cfg, &a)?;
     // `--nets` keeps the input's footprints: routes to moved pads would be written to the old places
-    anyhow::ensure!(!(spread && nets.is_some()), "--spread moves footprints and does not combine with --nets (or [route] nets)");
-    let entry = &wrap_placement(entry, spread, rubber_band);
+    anyhow::ensure!(!(flow.moves_parts() && nets.is_some()), "--spread / --place / --rubber-band-parts move footprints and do not combine with --nets (or [route] nets)");
+    let entry = &wrap_flow(entry, &flow);
     let nets_re = nets.as_deref().map(rx).transpose()?;
 
     // where the result goes (checked before any work: a lock or a bad target fails fast)
@@ -243,7 +318,7 @@ pub fn run(g: &Global, a: RouteArgs) -> anyhow::Result<i32> {
     let picked = picked_entry(&preset, pads);
 
     // 3. zoo run (the arena's guarded run: same record and hash as `kopt zoo run --algo <preset>`)
-    let picked = if spread || rubber_band { format!("{}{picked}{}", if spread { "spread-place -> " } else { "" }, if rubber_band { " -> rubber-band" } else { "" }) } else { picked };
+    let picked = if flow.any() { format!("{}{picked}{}", flow.before().replace('+', " -> "), flow.after().replace('+', " -> ")) } else { picked };
     say(g, format!("route: preset {preset} -> {picked} ({pads} pads), budget {budget_s} = {units} units{}, seed {seed}", wall.map(|w| format!(", wall {w} s")).unwrap_or_default()));
     let rc = RunCfg { cfg: Arc::new(cfg.clone()), budget: units, wall_s: wall, never_worse };
     let ir = Arc::new(IrCache::new());
@@ -251,9 +326,16 @@ pub fn run(g: &Global, a: RouteArgs) -> anyhow::Result<i32> {
     anyhow::ensure!(!rec.failed, "the {preset} run failed: {:?}", rec.events);
     say(g, format!("route: fast unrouted {} -> {} in {:.1} s", rec.input_score.unrouted, rec.score.unrouted, rec.wall_s));
 
-    let rep = json!({"status": "ok", "board": board.display().to_string(), "preset": preset, "entry": picked, "pads": pads,
+    let mut rep = json!({"status": "ok", "board": board.display().to_string(), "preset": preset, "entry": picked, "pads": pads,
         "budget": budget_s, "units": units, "used": rec.used, "seed": seed, "wall": wall, "nets": nets,
         "board_in": rec.board_in, "board_out": rec.board_out, "route_s": rec.wall_s, "illegal": rec.score.illegal});
+    if flow.place || flow.rubber_band_parts {
+        // what the placement stages did: moved parts, critical loops before and after, board usage
+        let pr = crate::placement::report(b.model(), out_b.model(), &cfg)?;
+        say(g, format!("placement: {} parts moved ({} mm in total, at most {} mm), critical loops {} -> {} mm", pr["moved"], pr["total_mm"], pr["max_mm"], pr["loops"]["before"]["total"]["length_mm"], pr["loops"]["after"]["total"]["length_mm"]));
+        rep["place"] = pr;
+        rep["place_stages"] = json!(rec.log.iter().filter(|e| e["event"] == json!("place") || e["event"] == json!("band")).collect::<Vec<_>>());
+    }
     let d = Deliver { target, in_place: a.in_place, force: a.force, emit_edits: a.emit_edits.clone(), no_apply: a.no_apply, no_gate: a.no_gate, repair: a.repair, revert_only: false };
     let (code, rep) = deliver(g, &d, &cfg, &k, work, &board, &stem, &staged_in, &b, &kraw, out_b.model(), nets_re.as_ref(), seed, rep, t0)?;
     finish(g, rep, code)
@@ -477,7 +559,7 @@ pub fn deliver(g: &Global, a: &Deliver, cfg: &crate::config::Config, k: &crate::
     Ok((if pass { 0 } else { 1 }, rep))
 }
 
-fn finish(g: &Global, rep: Value, code: i32) -> anyhow::Result<i32> {
+pub(crate) fn finish(g: &Global, rep: Value, code: i32) -> anyhow::Result<i32> {
     if g.json {
         println!("{}", serde_json::to_string_pretty(&rep)?);
     } else {
@@ -518,6 +600,7 @@ mod tests {
         let e = registry().get("greedy-lee").unwrap();
         let bare = wrap_placement(e, false, false);
         assert!(Arc::ptr_eq(&bare.stage, &e.stage) && bare.name == "greedy-lee");
+        assert!(Arc::ptr_eq(&wrap_flow(e, &Flow::default()).stage, &e.stage));
         let w = wrap_placement(e, true, true);
         assert_eq!(w.name, "spread-place+greedy-lee+rubber-band");
         let rc = RunCfg { cfg: Arc::new(crate::config::Config::default()), budget: 20_000_000, wall_s: None, never_worse: NeverWorse::Soft };
@@ -529,6 +612,50 @@ mod tests {
             assert_eq!(rec.score.illegal, 0, "{name}");
             let (_, ev) = crate::zoo::guard::legality(&b, &out, &crate::zoo::Ctx::plain(0).rules(&out));
             assert!(ev.is_empty(), "{name}: {ev:?}");
+        }
+    }
+
+    /// The full flow (`--place --rubber-band-parts`) runs guarded on every fixture; the flags and `[route]` keys
+    /// give the same flow, and the two placement stages share `[place] max_move`.
+    #[test]
+    fn place_flow_wraps_and_runs_guarded() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct W {
+            #[command(flatten)]
+            a: RouteArgs,
+        }
+        let args = |s: &str| W::try_parse_from(s.split_whitespace()).unwrap().a;
+        let cfg = crate::config::Config::default();
+        let f = Flow::new(&cfg, &args("x b.kicad_pcb --place --rubber-band-parts")).unwrap();
+        assert_eq!(f, Flow { spread: false, place: true, rubber_band: true, rubber_band_parts: true, leave: 0.5 });
+        assert!(f.moves_parts() && f.any());
+        let mut c2 = crate::config::Config::parse("[route]\nplace = true\nrubber_band_parts = true\n[place]\nmax_move = 10\nband_max_move = 2\n").unwrap();
+        c2.validate().unwrap();
+        let f2 = Flow::new(&c2, &args("x b.kicad_pcb")).unwrap();
+        assert_eq!((f2.place, f2.rubber_band_parts, f2.rubber_band, f2.leave), (true, true, true, 2.0));
+        assert_eq!(Flow::new(&cfg, &args("x b.kicad_pcb --rubber-band-parts")).unwrap().leave, 0.0);
+        let plain = Flow::new(&cfg, &args("x b.kicad_pcb --rubber-band")).unwrap();
+        assert!(!plain.moves_parts() && plain.rubber_band && !plain.rubber_band_parts);
+        let e = registry().get("greedy-lee").unwrap();
+        let w = wrap_flow(e, &f2);
+        assert_eq!(w.name, "place-opt+greedy-lee+rubber-band+rubber-band-parts+rubber-band");
+        assert_eq!(wrap_flow(e, &Flow { spread: true, place: true, ..Default::default() }).name, "spread-place+place-opt+greedy-lee");
+        let mut c3 = c2.clone();
+        c3.place.movable = Some(".*".into());
+        let rc = RunCfg { cfg: Arc::new(c3), budget: 30_000_000, wall_s: None, never_worse: NeverWorse::Soft };
+        for (name, m) in fixtures::all() {
+            let b = Board::new(m);
+            let ir = Arc::new(IrCache::new());
+            let (rec, out, _) = arena::run_one(&w, name, &b, 0, &rc, &ir);
+            assert!(!rec.failed, "{name}: {:?}", rec.events);
+            assert_eq!(rec.score.illegal, 0, "{name}");
+            assert!(rec.score.unrouted <= rec.input_score.unrouted, "{name}");
+            let (_, ev) = crate::zoo::guard::legality(&b, &out, &crate::zoo::Ctx::plain(0).rules(&out));
+            assert!(ev.is_empty(), "{name}: {ev:?}");
+            // the report of the run
+            let pr = crate::placement::report(b.model(), out.model(), &rc.cfg).unwrap();
+            assert!(pr["max_mm"].as_f64().unwrap() <= 10.0 + 1e-6, "{name}: {pr}");
         }
     }
 

@@ -263,6 +263,7 @@ def extract(board_path, board=None):
     edge_items = _margin_items(b)
     if edge_items:
         feat['margin_polys'] = len(edge_items)
+    edge_shapes = _edge_shapes(b)
 
     return {
         'kopt_model': 2, 'board': os.path.abspath(board_path), 'kicad': pcbnew.Version(),
@@ -271,6 +272,8 @@ def extract(board_path, board=None):
         'footprints': fps, 'tracks': tracks, 'vias': vias, 'zones': zones, 'rule_areas': rule_areas,
         'copper': copper, 'features': feat,
         **({'edge_items': edge_items} if edge_items else {}),
+        # the Edge.Cuts graphics as drawn (the Rust perimeter detector chains them itself: `placement/perimeter.rs`)
+        **({'edge_shapes': edge_shapes} if edge_shapes else {}),
         # copper foil thickness per canonical layer from the stackup (length model: via barrel between mid-planes)
         **({'copper_thickness': {n: c['thickness'] for n, c in st['copper'].items()}} if st['copper'] else {}),
     }
@@ -385,6 +388,48 @@ def _margin_items(b):
         return []
     ps.Simplify()
     return [o for o in _poly_set(ps) if len(o['outer']) >= 3]
+
+
+def _edge_shapes(b):
+    """Edge.Cuts graphics as drawn (`edge_shapes`), board-level and footprint shapes alike: a list of
+    {'type': line | arc | circle | rect | poly | bezier, 'pts': [[x, y], ..], 'r': radius (circle), 'ref': footprint}.
+    line: start, end; arc: start, mid, end; circle: centre; rect / poly: the corners (closed); bezier: start, two
+    control points, end. `outline` above is KiCad's own chaining of the same shapes (empty when KiCad cannot close
+    it); the perimeter detector works from these primitives so that it can bridge small gaps and name open ends."""
+    items = [(g, '') for g in b.GetDrawings()]
+    for f in b.GetFootprints():
+        items += [(g, f.GetReference()) for g in f.GraphicalItems()]
+    out = []
+    for g, ref in items:
+        if not isinstance(g, pcbnew.PCB_SHAPE) or g.GetLayer() != pcbnew.Edge_Cuts:
+            continue
+        try:
+            sh = g.GetShape()
+            if sh == pcbnew.SHAPE_T_SEGMENT:
+                ds = [{'type': 'line', 'pts': [_p(g.GetStart()), _p(g.GetEnd())]}]
+            elif sh == pcbnew.SHAPE_T_RECT:
+                ds = [{'type': 'rect', 'pts': [_p(c) for c in g.GetRectCorners()]}]
+            elif sh == pcbnew.SHAPE_T_ARC:
+                ds = [{'type': 'arc', 'pts': [_p(g.GetStart()), _p(g.GetArcMid()), _p(g.GetEnd())]}]
+            elif sh == pcbnew.SHAPE_T_CIRCLE:
+                ds = [{'type': 'circle', 'pts': [_p(g.GetCenter())], 'r': snap(MM(g.GetRadius()))}]
+            elif sh == pcbnew.SHAPE_T_POLY:
+                ps = g.GetPolyShape()
+                ds = []
+                for i in range(ps.OutlineCount()):
+                    o = ps.Outline(i)
+                    ds.append({'type': 'poly', 'pts': [_p(o.CPoint(k)) for k in range(o.PointCount())]})
+            elif sh == pcbnew.SHAPE_T_BEZIER:
+                ds = [{'type': 'bezier', 'pts': [_p(g.GetStart()), _p(g.GetBezierC1()), _p(g.GetBezierC2()), _p(g.GetEnd())]}]
+            else:
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        for d in ds:
+            if ref:
+                d['ref'] = ref
+            out.append(d)
+    return out
 
 
 def _opt_mm(v):
