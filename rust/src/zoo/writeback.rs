@@ -13,7 +13,8 @@
 //! * teardrop zones of the raw model that the output no longer has (they went with their tracks) are listed as
 //!   `rip_teardrops` (net + outline bounding box) for the writer.
 //!
-//! `check`: the edits applied to the raw model with `Model::apply` give the output board again (canonical diff).
+//! `check`: the edits applied to the raw model with `Model::apply` give the output board again (canonical diff, up
+//! to the writer's nm truncation: a piece one side splits or merges and the other does not is the same copper).
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -141,12 +142,18 @@ pub fn check(raw: &Model, out: &Model, ed: &Edits) -> Value {
     let b = canon::canon(out);
     let d = canon::diff(&a, &b);
     // the writer truncates new copper to whole nm (`apply::iu`): pieces that differ by that only are the same copper
-    let (rt, at) = unmatched(d.removed_tracks.iter().map(|&i| &a.tracks[i]).collect(), d.added_tracks.iter().map(|&i| &b.tracks[i]).collect(), &|x: &Track, y: &Track| {
+    let (ra, ab) = unmatched(d.removed_tracks.iter().map(|&i| &a.tracks[i]).collect(), d.added_tracks.iter().map(|&i| &b.tracks[i]).collect(), &|x: &Track, y: &Track| {
         x.net == y.net && x.layer == y.layer && x.mid.is_none() && y.mid.is_none() && near(x.w, y.w) && ((pnear(x.a, y.a) && pnear(x.b, y.b)) || (pnear(x.a, y.b) && pnear(x.b, y.a)))
     });
+    // the truncation can also move a point across canon's 1 nm tolerances, so that one side splits a track at a
+    // junction, or merges two nearly collinear pieces, where the other does not (#2): a piece left over that the
+    // other side's copper of its net, layer and width covers (within the same slack) is the same copper
+    let rt = ra.into_iter().filter(|t| !covered_near(t, &b.tracks)).count();
+    let at = ab.into_iter().filter(|t| !covered_near(t, &a.tracks)).count();
     let (rv, av) = unmatched(d.removed_vias.iter().map(|&i| &a.vias[i]).collect(), d.added_vias.iter().map(|&i| &b.vias[i]).collect(), &|x: &crate::model::Via, y: &crate::model::Via| {
         x.net == y.net && x.top == y.top && x.bot == y.bot && pnear((x.x, x.y), (y.x, y.y)) && near(x.d, y.d) && near(x.drill, y.drill)
     });
+    let (rv, av) = (rv.len(), av.len());
     json!({"added_tracks": at, "removed_tracks": rt, "added_vias": av, "removed_vias": rv, "moved": d.moved.len()})
 }
 
@@ -158,17 +165,56 @@ fn pnear(p: (f64, f64), q: (f64, f64)) -> bool {
     near(p.0, q.0) && near(p.1, q.1)
 }
 
-/// Counts of `xs` and `ys` left after pairing each `x` with a not yet paired equal `y` (in order: deterministic).
-fn unmatched<T>(xs: Vec<&T>, ys: Vec<&T>, eq: &dyn Fn(&T, &T) -> bool) -> (usize, usize) {
+/// `t` (straight) lies on the union of the straight tracks of `cover` with its net, layer and width, within
+/// `NM_SLACK` of their line and with no gap wider than that (`guard::covered` with the writer's nm slack).
+fn covered_near(t: &Track, cover: &[Track]) -> bool {
+    let len = crate::geom::dist(t.a, t.b);
+    if t.mid.is_some() || len <= NM_SLACK {
+        return false;
+    }
+    let (dx, dy) = ((t.b.0 - t.a.0) / len, (t.b.1 - t.a.1) / len);
+    let along = |p: (f64, f64)| (p.0 - t.a.0) * dx + (p.1 - t.a.1) * dy;
+    // on one line: the ends of the shorter of the two within the slack of the longer one's line (the direction of
+    // a piece a few um long is too rough, at nm accuracy, to test the far end of a long track against)
+    let off = |p: (f64, f64), q: (f64, f64), l: f64, x: (f64, f64)| ((x.0 - p.0) * (q.1 - p.1) - (x.1 - p.1) * (q.0 - p.0)).abs() / l;
+    let same_line = |r: &Track| {
+        let lr = crate::geom::dist(r.a, r.b);
+        if lr >= len {
+            lr > 0.0 && off(r.a, r.b, lr, t.a) <= NM_SLACK && off(r.a, r.b, lr, t.b) <= NM_SLACK
+        } else {
+            off(t.a, t.b, len, r.a) <= NM_SLACK && off(t.a, t.b, len, r.b) <= NM_SLACK
+        }
+    };
+    let mut iv: Vec<(f64, f64)> = cover
+        .iter()
+        .filter(|r| r.mid.is_none() && r.net == t.net && r.layer == t.layer && near(r.w, t.w) && same_line(r))
+        .map(|r| {
+            let (u, v) = (along(r.a), along(r.b));
+            (u.min(v), u.max(v))
+        })
+        .collect();
+    iv.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut reach = 0.0;
+    for (u, v) in iv {
+        if u > reach + NM_SLACK {
+            break;
+        }
+        reach = f64::max(reach, v);
+    }
+    reach >= len - NM_SLACK
+}
+
+/// The `xs` and `ys` left after pairing each `x` with a not yet paired equal `y` (in order: deterministic).
+fn unmatched<'a, T>(xs: Vec<&'a T>, ys: Vec<&'a T>, eq: &dyn Fn(&T, &T) -> bool) -> (Vec<&'a T>, Vec<&'a T>) {
     let mut used = vec![false; ys.len()];
-    let mut left = 0;
+    let mut left = vec![];
     for x in xs {
         match (0..ys.len()).find(|&j| !used[j] && eq(x, ys[j])) {
             Some(j) => used[j] = true,
-            None => left += 1,
+            None => left.push(x),
         }
     }
-    (left, used.iter().filter(|u| !**u).count())
+    (left, ys.into_iter().zip(used).filter(|(_, u)| !u).map(|(y, _)| y).collect())
 }
 
 #[cfg(test)]
@@ -255,5 +301,49 @@ mod tests {
         raw2.tracks.push(nu);
         let (ed2, _) = writeback(&raw2, Board::new(raw2.clone()).model());
         assert_eq!(ed2.rip_uuids, vec!["r1"]);
+    }
+
+    /// #2: the writer truncates new copper to whole nm, which can move a point across canon's 1 nm split / merge
+    /// tolerances (a junction one side splits and the other does not, two nearly collinear pieces one side merges).
+    /// Routes from an unrouted board, 45-degree paths with off-grid ends and T-junctions on earlier tracks: before
+    /// the fix 42 of these 3000 failed the check (`added_tracks 2 / removed_tracks 1` and the reverse). A piece the
+    /// edits really leave out still fails it.
+    #[test]
+    fn check_tolerates_nm_truncation_at_junctions() {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let exact = json!({"added_tracks": 0, "removed_tracks": 0, "added_vias": 0, "removed_vias": 0, "moved": 0});
+        let raw = crate::zoo::fixtures::two_nets();
+        for case in 0..3000 {
+            let mut m = raw.clone();
+            for _ in 0..12 {
+                let start = if !m.tracks.is_empty() && rnd() % 2 == 0 {
+                    let t = &m.tracks[(rnd() as usize) % m.tracks.len()];
+                    let f = (rnd() % 1000) as f64 / 1000.0;
+                    (t.a.0 + f * (t.b.0 - t.a.0), t.a.1 + f * (t.b.1 - t.a.1))
+                } else {
+                    (5.0 + (rnd() % 20000) as f64 * 0.001 + 0.0005 / 3.0, 5.0 + (rnd() % 20000) as f64 * 0.001 / 3.0)
+                };
+                let end = (start.0 + ((rnd() % 4000) as f64 - 2000.0) * 0.00137, start.1 + ((rnd() % 4000) as f64 - 2000.0) * 0.00113);
+                for w in crate::geom::path45(start, end, rnd() % 2 == 0).windows(2) {
+                    m.tracks.push(Track { net: "SIG1".into(), layer: "F.Cu".into(), a: w[0], b: w[1], w: 0.2, locked: false, uuid: None, mid: None });
+                }
+            }
+            let out = Board::new(m);
+            let (mut ed, _) = writeback(&raw, out.model());
+            assert_eq!(check(&raw, out.model(), &ed), exact, "case {case}");
+            // the check still sees copper the edits leave out
+            if case % 100 == 0 {
+                let segs = &mut ed.routes.get_mut("SIG1").unwrap().segs;
+                let i = segs.iter().enumerate().max_by(|x, y| crate::geom::dist(x.1.a, x.1.b).total_cmp(&crate::geom::dist(y.1.a, y.1.b))).unwrap().0;
+                segs.remove(i);
+                assert_ne!(check(&raw, out.model(), &ed)["added_tracks"], json!(0), "case {case}: a dropped piece passes");
+            }
+        }
     }
 }
