@@ -2,10 +2,18 @@
 import re
 
 _TOK = re.compile(r'\s*(?:(\()|(\))|"((?:[^"\\]|\\.)*)"|([^\s()"]+))', re.S)
+_ESC = re.compile(r'\\(.)', re.S)
+# KiCad writes \n, \r, \t, \" and \\ in quoted strings; any other escaped character stands for itself.
+_ESCAPES = {'n': '\n', 'r': '\r', 't': '\t'}
+
+
+def _unescape(s):
+    return _ESC.sub(lambda m: _ESCAPES.get(m.group(1), m.group(1)), s) if '\\' in s else s
 
 
 def parse(text):
-    """Parse text into nested lists; strings stay str, atoms stay str. Comments (# to EOL) are stripped for dru."""
+    """Parse text into nested lists; strings stay str, atoms stay str. Comments (# to EOL) are stripped for dru.
+    Raises ValueError on a bad token or unbalanced parentheses."""
     stack, cur = [], []
     pos = 0
     n = len(text)
@@ -19,11 +27,15 @@ def parse(text):
         if m.group(1):
             stack.append(cur); cur = []
         elif m.group(2):
+            if not stack:
+                raise ValueError(f"sexpr: unbalanced ')' at {m.start(2)}")
             done = cur; cur = stack.pop(); cur.append(done)
         elif m.group(3) is not None:
-            cur.append(bytes(m.group(3), 'utf-8').decode('unicode_escape') if '\\' in m.group(3) else m.group(3))
+            cur.append(_unescape(m.group(3)))
         else:
             cur.append(m.group(4))
+    if stack:
+        raise ValueError("sexpr: unbalanced '('")
     return cur
 
 

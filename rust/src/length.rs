@@ -593,7 +593,9 @@ impl Branch {
 /// `22R` -> 22, `4k7` -> 4700, `2R2` -> 2.2, `0R` -> 0, `100` -> 100, `1M` -> 1e6; None without a leading number.
 pub fn parse_value(s: &str) -> Option<f64> {
     let s = s.trim().split(['/', ',', ' ']).next().unwrap_or("");
-    let re = Regex::new(r"^(\d+(?:\.\d+)?)\s*([pnuµmkKMGRr]?)(\d*)").ok()?;
+    // compiled once: BOM checks parse a value per part
+    static VALUE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
+    let re = VALUE.get_or_init(|| Regex::new(r"^(\d+(?:\.\d+)?)\s*([pnuµmkKMGRr]?)(\d*)").ok()).as_ref()?;
     let c = re.captures(s)?;
     let mut num = c[1].to_string();
     if !c[3].is_empty() && !num.contains('.') {

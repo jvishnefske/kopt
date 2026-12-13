@@ -72,8 +72,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install pytest fastapi
-      - name: plugin tests, grep gates, kopt-py deprecation
-        run: python -m pytest -q -p no:cacheprovider plugins/kicad/tests tests/test_grep_gate.py tests/test_cli_deprecation.py tests/test_api_args.py
+      - name: plugin tests, grep gates, kopt-py deprecation, sexpr reader
+        run: python -m pytest -q -p no:cacheprovider plugins/kicad/tests tests/test_grep_gate.py tests/test_cli_deprecation.py tests/test_api_args.py tests/test_sexpr.py
 
   # Golden E2E: KiCad 10 (the flake's pinned kicad-small) + `kopt route --preset fast` on the redistributable
   # fixture boards of tests/golden/boards/; KiCad unrouted <= tests/golden/baseline.json, 0 new DRC errors.

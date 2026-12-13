@@ -1,0 +1,117 @@
+name: Fuzz
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  schedule:
+    # Daily longer run; the corpus cache carries coverage between runs.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds to fuzz each target
+        required: false
+        default: '300'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_FUZZ_VERSION: 0.13.2
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [sexpr, bom_inputs, power_dump, small_parsers]
+    defaults:
+      run:
+        # rust/fuzz/rust-toolchain.toml selects nightly here; kopt-rs keeps
+        # the flake's toolchain.
+        working-directory: rust/fuzz
+    env:
+      TARGET: ${{ matrix.target }}
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '600' || inputs.seconds || '60' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install nightly
+        run: rustup toolchain install nightly --profile minimal
+      - name: Cache cargo-fuzz
+        id: cargo-fuzz-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-${{ runner.os }}-${{ env.CARGO_FUZZ_VERSION }}
+      - name: Install cargo-fuzz
+        if: steps.cargo-fuzz-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-fuzz --locked --version "$CARGO_FUZZ_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust/fuzz
+      - name: Restore corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      # Text targets get a token dictionary (rust/fuzz/<target>.dict) when one exists.
+      - name: Fuzz
+        run: |
+          args=(-max_total_time="$FUZZ_SECONDS")
+          if [ -f "$TARGET.dict" ]; then args+=(-dict="$TARGET.dict"); fi
+          cargo fuzz run "$TARGET" -- "${args[@]}"
+      - name: Minimize corpus
+        if: github.event_name == 'schedule'
+        run: cargo fuzz cmin "$TARGET"
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: rust/fuzz/artifacts/
+          if-no-files-found: ignore
+
+  python:
+    name: Fuzz kopt/sexpr.py (atheris)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '600' || inputs.seconds || '60' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install atheris
+        run: python -m pip install atheris==3.1.0 pytest
+      - name: Regression tests
+        run: python -m pytest -q -p no:cacheprovider tests/test_sexpr.py
+      - name: Restore corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/sexpr
+          key: fuzz-corpus-sexpr-${{ github.run_id }}
+          restore-keys: fuzz-corpus-sexpr-
+      - name: Fuzz
+        run: |
+          mkdir -p fuzz/artifacts/sexpr
+          python fuzz/fuzz_sexpr.py fuzz/corpus/sexpr -dict=fuzz/sexpr.dict \
+            -max_total_time="$FUZZ_SECONDS" -artifact_prefix=fuzz/artifacts/sexpr/
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-sexpr
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

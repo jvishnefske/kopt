@@ -1,0 +1,9 @@
+(version 1)
+# comment
+(rule "through only"
+  (condition "A.Type == 'Via' && A.Via_Type != 'Through'")
+  (constraint disallow via))
+(rule "wide"
+  (condition "A.NetClass == 'FAST'")
+  (constraint clearance (min 0.3mm)))
+(rule a (constraint annular_width (min 0.15mm)))

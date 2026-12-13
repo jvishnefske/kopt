@@ -38,6 +38,10 @@ impl S {
     }
 }
 
+/// Deepest list nesting `parse` accepts. KiCad files nest a few tens of levels; the limit keeps a hostile file from
+/// overflowing the stack in the recursive walks (and drops) of the tree.
+pub const MAX_DEPTH: usize = 512;
+
 /// Parse into a list of top-level expressions.
 pub fn parse(text: &str) -> anyhow::Result<Vec<S>> {
     let b = text.as_bytes();
@@ -48,6 +52,7 @@ pub fn parse(text: &str) -> anyhow::Result<Vec<S>> {
         if c.is_ascii_whitespace() {
             i += 1;
         } else if c == b'(' {
+            anyhow::ensure!(stack.len() <= MAX_DEPTH, "sexpr: nested deeper than {MAX_DEPTH} lists at byte {i}");
             stack.push(vec![]);
             i += 1;
         } else if c == b')' {
@@ -56,37 +61,43 @@ pub fn parse(text: &str) -> anyhow::Result<Vec<S>> {
             i += 1;
         } else if c == b'"' {
             let mut s = String::new();
-            i += 1;
-            while i < b.len() && b[i] != b'"' {
-                if b[i] == b'\\' && i + 1 < b.len() {
-                    i += 1;
-                    s.push(match b[i] {
-                        b'n' => '\n',
-                        b't' => '\t',
-                        x => x as char,
-                    });
-                } else {
-                    // multi-byte utf-8: copy the char
-                    let ch = text[i..].chars().next().unwrap();
-                    s.push(ch);
-                    i += ch.len_utf8() - 1;
+            let mut chars = text[i + 1..].char_indices();
+            let mut end = None;
+            while let Some((j, ch)) = chars.next() {
+                match ch {
+                    '"' => {
+                        end = Some(j);
+                        break;
+                    }
+                    '\\' => match chars.next() {
+                        Some((_, 'n')) => s.push('\n'),
+                        Some((_, 't')) => s.push('\t'),
+                        Some((_, 'r')) => s.push('\r'),
+                        Some((_, x)) => s.push(x),
+                        None => s.push('\\'),
+                    },
+                    ch => s.push(ch),
                 }
-                i += 1;
             }
-            i += 1;
-            stack.last_mut().unwrap().push(S::Str(s));
+            // an unterminated string runs to the end of the text
+            i = end.map_or(b.len(), |j| i + 1 + j + 1);
+            if let Some(top) = stack.last_mut() {
+                top.push(S::Str(s));
+            }
         } else {
             let st = i;
             while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'(' && b[i] != b')' && b[i] != b'"' {
                 i += 1;
             }
-            stack.last_mut().unwrap().push(S::Atom(text[st..i].to_string()));
+            if let Some(top) = stack.last_mut() {
+                top.push(S::Atom(text[st..i].to_string()));
+            }
         }
     }
     if stack.len() != 1 {
         anyhow::bail!("sexpr: unbalanced '('");
     }
-    Ok(stack.pop().unwrap())
+    Ok(stack.pop().unwrap_or_default())
 }
 
 /// Strip `#` comments (outside strings), as in .kicad_dru.
@@ -118,5 +129,23 @@ mod tests {
         assert_eq!(t[0].head(), Some("a"));
         assert_eq!(t[0].find("b").unwrap().items()[1].text(), Some("x y"));
         assert_eq!(t[0].find("c").unwrap().items().len(), 3);
+    }
+
+    #[test]
+    fn escapes_keep_multibyte_chars() {
+        // A backslash before a multi-byte character used to split it (and panic on the next byte).
+        let t = parse("(a \"\\é\\\"x\\n\\r\" \"ü\")").unwrap();
+        assert_eq!(t[0].items()[1], S::Str("é\"x\n\r".into()));
+        assert_eq!(t[0].items()[2], S::Str("ü".into()));
+        assert_eq!(parse("\"\\").unwrap(), vec![S::Str("\\".into())]);
+    }
+
+    #[test]
+    fn deep_nesting_is_an_error() {
+        let ok = format!("{}{}", "(".repeat(MAX_DEPTH), ")".repeat(MAX_DEPTH));
+        assert!(parse(&ok).is_ok());
+        let deep = format!("{}{}", "(".repeat(MAX_DEPTH + 1), ")".repeat(MAX_DEPTH + 1));
+        assert!(parse(&deep).is_err());
+        assert!(parse(&"(".repeat(1_000_000)).is_err());
     }
 }
