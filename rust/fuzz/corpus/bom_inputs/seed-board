@@ -1,0 +1,4 @@
+(kicad_pcb (version 20240108) (generator "pcbnew")
+(footprint "Resistor_SMD:R_0402_1005Metric" (layer "F.Cu") (at 0 0) (property "Reference" "R1" (at 0 0 0) (layer "F.Fab")) (property "Value" "v") (property "LCSC" "C25744" (at 0 0 0) (hide yes)) (attr smd))
+(footprint "BGA:BGA624" (layer "B.Cu") (at 0 0) (fp_text reference "U1" (at 0 0)) (fp_text value "x" (at 0 0)) (attr smd dnp))
+)

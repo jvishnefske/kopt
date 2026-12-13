@@ -74,7 +74,7 @@ impl Dump {
     /// its `float_roundtrip` feature (not enabled crate-wide: the zoo's records depend on its parser) can be 1 ulp off,
     /// which moves raster origins and centroids by 1 ulp and flips a 2-decimal rounding against the reference.
     pub fn parse(text: &str) -> anyhow::Result<Dump> {
-        let mut p = JsonParser { s: text.as_bytes(), i: 0 };
+        let mut p = JsonParser { s: text.as_bytes(), i: 0, depth: 0 };
         let v = p.value()?;
         p.ws();
         anyhow::ensure!(p.i == p.s.len(), "trailing data at byte {}", p.i);
@@ -82,10 +82,15 @@ impl Dump {
     }
 }
 
+/// Deepest array/object nesting the `power_dump` reader accepts (a dump nests 7 levels); the limit keeps a hostile
+/// file from overflowing the stack in the recursive reader.
+const MAX_JSON_DEPTH: usize = 128;
+
 /// A minimal JSON reader (objects, arrays, strings, numbers, literals) with exact number parsing.
 struct JsonParser<'a> {
     s: &'a [u8],
     i: usize,
+    depth: usize,
 }
 
 impl JsonParser<'_> {
@@ -98,9 +103,21 @@ impl JsonParser<'_> {
         anyhow::bail!("power dump: {what} at byte {}", self.i)
     }
     fn value(&mut self) -> anyhow::Result<serde_json::Value> {
-        use serde_json::Value;
         self.ws();
         let Some(&c) = self.s.get(self.i) else { return self.err("unexpected end") };
+        if matches!(c, b'{' | b'[') {
+            if self.depth >= MAX_JSON_DEPTH {
+                return self.err("nested too deep");
+            }
+            self.depth += 1;
+            let v = self.scalar_or_nested(c);
+            self.depth -= 1;
+            return v;
+        }
+        self.scalar_or_nested(c)
+    }
+    fn scalar_or_nested(&mut self, c: u8) -> anyhow::Result<serde_json::Value> {
+        use serde_json::Value;
         match c {
             b'{' => {
                 self.i += 1;
@@ -741,6 +758,9 @@ mod tests {
         assert_eq!(ring[1], [0.1, -250.0]);
         assert_eq!(d.nets["+V"].vias[0].x, 1.0000000000000002);
         assert!(Dump::parse("{\"layers\": [}").is_err());
+        // deep nesting is an error, not a stack overflow
+        let deep = format!("{{\"layers\": {}{}, \"nets\": {{}}}}", "[".repeat(100_000), "]".repeat(100_000));
+        assert!(Dump::parse(&deep).unwrap_err().to_string().contains("nested too deep"));
     }
 
     #[test]

@@ -1,0 +1,4 @@
+# cargo-fuzz needs nightly (-Zsanitizer); kopt-rs keeps the flake's toolchain.
+[toolchain]
+channel = "nightly"
+profile = "minimal"

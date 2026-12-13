@@ -2,6 +2,19 @@
 
 ## 0.2.0 (unreleased)
 
+### Fuzzing and parser hardening
+
+- Fuzz pipeline (`.github/workflows/fuzz.yml`, `fuzz/README.md`): cargo-fuzz targets in `rust/fuzz/` for the
+  S-expression reader and `.kicad_dru` parser, the BOM check's netlist / board / class-table readers, the
+  `power_dump` JSON reader, component values, `kicad-cli` position CSVs and sweep grids; an atheris target for
+  `kopt/sexpr.py`. 60 s per target on pull requests and pushes, 10 minutes daily.
+- `sexpr::parse` (Rust) no longer panics on a backslash before a multi-byte character in a quoted string, reads
+  `\r` as a carriage return, and rejects lists nested deeper than 512 levels instead of overflowing the stack.
+  The `power_dump` reader rejects JSON nested deeper than 128 levels.
+- `kopt/sexpr.py`: escaped strings keep non-ASCII text (no more mojibake), and unbalanced parentheses raise
+  `ValueError` (an extra `)` raised `IndexError`; a missing `)` returned a partial list). `rules.parse_dru` reads
+  a malformed rules file as no rules and short rule items as empty, as the Rust reader does.
+
 ### Placement optimisation, critical loops, board perimeter
 
 - `kopt place BOARD` and `kopt route --place` (or `[route] place = true`): the `place-opt` stage optimises the

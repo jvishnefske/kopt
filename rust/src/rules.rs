@@ -14,7 +14,9 @@ use crate::sexpr;
 pub const VIA_TYPES: [&str; 4] = ["through", "blind", "buried", "micro"];
 
 fn mm(v: &str) -> Option<f64> {
-    let re = Regex::new(r"^([-0-9.eE+]+)\s*(mm|mil|in|um)?$").unwrap();
+    // compiled once: a rules file has a length per constraint
+    static LEN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = LEN.get_or_init(|| Regex::new(r"^([-0-9.eE+]+)\s*(mm|mil|in|um)?$").unwrap());
     let c = re.captures(v.trim())?;
     let x: f64 = c[1].parse().ok()?;
     Some(match c.get(2).map(|m| m.as_str()) {

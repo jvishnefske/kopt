@@ -18,21 +18,29 @@ def parse_dru(text):
     """Parse a .kicad_dru into [{name, condition, constraints:[{kind, min, opt, max, args}], layer}]."""
     if not text:
         return []
-    tree = sexpr.parse(sexpr.strip_comments(text))
+    try:
+        tree = sexpr.parse(sexpr.strip_comments(text))
+    except ValueError:
+        return []  # a malformed rules file has no rules (as the Rust reader)
     rules = []
     for r in sexpr.find_all(tree, 'rule'):
         cond = sexpr.find(r, 'condition')
         lay = sexpr.find(r, 'layer')
         cons = []
         for c in sexpr.find_all(r, 'constraint'):
-            d = {'kind': c[1], 'args': [x for x in c[2:] if not isinstance(x, list)]}
+            d = {'kind': _arg(c, 1, ''), 'args': [x for x in c[2:] if not isinstance(x, list)]}
             for sub in c[2:]:
                 if isinstance(sub, list) and sub and sub[0] in ('min', 'opt', 'max'):
-                    d[sub[0]] = _mm(sub[1])
+                    d[sub[0]] = _mm(_arg(sub, 1, None))
             cons.append(d)
-        rules.append({'name': r[1], 'condition': cond[1] if cond else '', 'constraints': cons,
-                      'layer': lay[1] if lay else None})
+        rules.append({'name': _arg(r, 1, ''), 'condition': _arg(cond, 1, '') if cond else '', 'constraints': cons,
+                      'layer': _arg(lay, 1, None) if lay else None})
     return rules
+
+
+def _arg(node, i, default):
+    """The i-th item of a list node, or default when the node is too short."""
+    return node[i] if len(node) > i else default
 
 
 def _mm(v):
@@ -40,7 +48,10 @@ def _mm(v):
     m = re.fullmatch(r'([-0-9.eE+]+)\s*(mm|mil|in|um)?', v)
     if not m:
         return None
-    x = float(m.group(1))
+    try:
+        x = float(m.group(1))
+    except ValueError:  # e.g. '-' or 'e': the character class admits non-numbers
+        return None
     return {'mm': x, None: x, 'mil': x * 0.0254, 'in': x * 25.4, 'um': x / 1000}[m.group(2)]
 
 

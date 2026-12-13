@@ -1,0 +1,44 @@
+[package]
+name = "kopt-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# Default features only: the smt feature (Z3) stays off.
+kopt-rs = { path = ".." }
+
+# Its own workspace: kopt-rs's lock file and tests are not affected.
+[workspace]
+
+[[bin]]
+name = "sexpr"
+path = "fuzz_targets/sexpr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bom_inputs"
+path = "fuzz_targets/bom_inputs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "power_dump"
+path = "fuzz_targets/power_dump.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "small_parsers"
+path = "fuzz_targets/small_parsers.rs"
+test = false
+doc = false
+bench = false
