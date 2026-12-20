@@ -148,13 +148,20 @@ pub fn check(raw: &Model, out: &Model, ed: &Edits) -> Value {
     // the truncation can also move a point across canon's 1 nm tolerances, so that one side splits a track at a
     // junction, or merges two nearly collinear pieces, where the other does not (#2): a piece left over that the
     // other side's copper of its net, layer and width covers (within the same slack) is the same copper
-    let rt = ra.into_iter().filter(|t| !covered_near(t, &b.tracks)).count();
-    let at = ab.into_iter().filter(|t| !covered_near(t, &a.tracks)).count();
+    let ra: Vec<&Track> = ra.into_iter().filter(|t| !covered_near(t, &b.tracks)).collect();
+    let ab: Vec<&Track> = ab.into_iter().filter(|t| !covered_near(t, &a.tracks)).collect();
+    let desc = |t: &Track| format!("{} {} w{} ({},{})-({},{})", t.net, t.layer, t.w, t.a.0, t.a.1, t.b.0, t.b.1);
+    let detail: Vec<String> = ra.iter().map(|t| format!("removed {}", desc(t))).chain(ab.iter().map(|t| format!("added {}", desc(t)))).collect();
+    let (rt, at) = (ra.len(), ab.len());
     let (rv, av) = unmatched(d.removed_vias.iter().map(|&i| &a.vias[i]).collect(), d.added_vias.iter().map(|&i| &b.vias[i]).collect(), &|x: &crate::model::Via, y: &crate::model::Via| {
         x.net == y.net && x.top == y.top && x.bot == y.bot && pnear((x.x, x.y), (y.x, y.y)) && near(x.d, y.d) && near(x.drill, y.drill)
     });
     let (rv, av) = (rv.len(), av.len());
-    json!({"added_tracks": at, "removed_tracks": rt, "added_vias": av, "removed_vias": rv, "moved": d.moved.len()})
+    let mut out = json!({"added_tracks": at, "removed_tracks": rt, "added_vias": av, "removed_vias": rv, "moved": d.moved.len()});
+    if !detail.is_empty() {
+        out["detail"] = json!(detail);
+    }
+    out
 }
 
 const NM_SLACK: f64 = 2.5e-6;
@@ -169,8 +176,13 @@ fn pnear(p: (f64, f64), q: (f64, f64)) -> bool {
 /// `NM_SLACK` of their line and with no gap wider than that (`guard::covered` with the writer's nm slack).
 fn covered_near(t: &Track, cover: &[Track]) -> bool {
     let len = crate::geom::dist(t.a, t.b);
-    if t.mid.is_some() || len <= NM_SLACK {
+    if t.mid.is_some() {
         return false;
+    }
+    if len <= NM_SLACK {
+        // a piece shorter than the writer's nm slack (the truncation left a sliver where two pieces meet): the same
+        // copper when the other side has copper of its net, layer and width at that point
+        return cover.iter().any(|r| r.mid.is_none() && r.net == t.net && r.layer == t.layer && near(r.w, t.w) && crate::geom::pseg(t.a, r.a, r.b) <= NM_SLACK);
     }
     let (dx, dy) = ((t.b.0 - t.a.0) / len, (t.b.1 - t.a.1) / len);
     let along = |p: (f64, f64)| (p.0 - t.a.0) * dx + (p.1 - t.a.1) * dy;
@@ -345,5 +357,15 @@ mod tests {
                 assert_ne!(check(&raw, out.model(), &ed)["added_tracks"], json!(0), "case {case}: a dropped piece passes");
             }
         }
+    }
+
+    /// A sliver one nm long (the truncation of a junction) is covered by the other side's copper of its net.
+    #[test]
+    fn covered_near_accepts_a_sliver_on_other_copper() {
+        let tk = |a: (f64, f64), b: (f64, f64), net: &str| Track { net: net.into(), layer: "F.Cu".into(), a, b, w: 0.5, locked: false, uuid: None, mid: None };
+        let cover = vec![tk((60.0, 116.25), (70.0, 116.25), "GND")];
+        assert!(covered_near(&tk((67.149999, 116.25), (67.15, 116.25), "GND"), &cover));
+        assert!(!covered_near(&tk((67.149999, 116.25), (67.15, 116.25), "VCC"), &cover), "another net");
+        assert!(!covered_near(&tk((67.149999, 117.25), (67.15, 117.25), "GND"), &cover), "off the copper");
     }
 }
