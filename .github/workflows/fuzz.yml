@@ -94,7 +94,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install atheris
-        run: python -m pip install --only-binary :all: --require-hashes -r .github/requirements/fuzz.txt
+        run: 'python -m pip install --only-binary :all: --require-hashes -r .github/requirements/fuzz.txt'
       - name: Regression tests
         run: python -m pytest -q -p no:cacheprovider tests/test_sexpr.py tests/test_safe_paths.py
       - name: Restore corpus

@@ -80,8 +80,8 @@ def test_program_refusals(sandbox, monkeypatch):
             S.checked_program(p)
 
 
-def test_pipeline_stage_takes_tuning_options_only(sandbox):
-    sys.path.insert(0, os.path.join(S.CHECKOUT, 'scripts'))
+def test_pipeline_stage_takes_tuning_options_only(sandbox, monkeypatch):
+    monkeypatch.syspath_prepend(os.path.join(S.CHECKOUT, 'scripts'))
     from pipeline import stage_flags
     assert stage_flags(' --seed 0 --offset -1.5 --rip blockers ') == ['--seed', '0', '--offset', '-1.5', '--rip', 'blockers']
     inside = str(sandbox / 'work' / 'guide.json')
