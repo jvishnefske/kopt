@@ -2,6 +2,15 @@
 
 ## 0.2.0 (unreleased)
 
+### Routing layer allowlist
+
+- `[route] layers = ["F.Cu", "In2.Cu", "B.Cu"]` (or `kopt route --layers F.Cu,In2.Cu,B.Cu`): the router puts new
+  tracks only on these copper layers. Without it the routing layers are derived as before, and an inner `power`
+  layer that already carries (power) tracks counted as a routing layer, so signal nets were routed onto a power
+  layer whose board rules forbid them (imx6 rex: `plane: In3 carries power copper only`, 199 DRC errors dropped
+  by the repair rounds). The other layers are flagged `no_route` in the extracted model; every stage reads the
+  layer set from `derive::routing_layers`. Off by default: models without the option serialise and hash as before.
+
 ### Fuzzing and parser hardening
 
 - Fuzz pipeline (`.github/workflows/fuzz.yml`, `fuzz/README.md`): cargo-fuzz targets in `rust/fuzz/` for the

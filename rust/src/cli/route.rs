@@ -55,6 +55,9 @@ pub struct RouteArgs {
     /// write back only changes on nets matching this (anchored regex, @file)
     #[arg(long)]
     pub nets: Option<String>,
+    /// copper layers the router may route on, comma separated (default [route] layers, else the derived routing layers)
+    #[arg(long, value_delimiter = ',')]
+    pub layers: Option<Vec<String>>,
     #[arg(long)]
     pub seed: Option<u64>,
     /// write the routed board here (never the input)
@@ -310,6 +313,14 @@ pub fn run(g: &Global, a: RouteArgs) -> anyhow::Result<i32> {
     say(g, format!("extract {}", board.display()));
     let raw_p = work.path("raw.json");
     k.helper()?.extract(&staged_in, &raw_p)?;
+    if let Some(allow) = a.layers.clone().or_else(|| cfg.route.layers.clone()) {
+        // `[route] layers` allowlist: the other copper layers are flagged `no_route` in the model itself, so every
+        // stage (which all ask `derive::routing_layers`) sees the same layer set
+        let mut raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&raw_p)?)?;
+        crate::zoo::derive::apply_route_layers(&mut raw, &allow)?;
+        std::fs::write(&raw_p, serde_json::to_string(&raw)?)?;
+        say(g, format!("route: layers {}", allow.join(", ")));
+    }
     let b = Board::load(&raw_p)?;
     // the write-back base: the model as extracted (KiCad's own track uuids), not the canonical one (see KicadRaw)
     let kraw = Model::load(&raw_p)?;

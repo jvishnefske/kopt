@@ -267,10 +267,14 @@ pub struct RouteCfg {
     /// after routing, rubber-band the components too (`rubber-band-parts` stage: movable parts slide to shorten
     /// their new tracks and critical loops, the tracks follow; implies the track rubber band; default off)
     pub rubber_band_parts: bool,
+    /// copper layers the router may put new tracks on (allowlist, e.g. `["F.Cu", "In2.Cu", "B.Cu"]`); every other
+    /// copper layer takes no new signal routing (vias still pass through it). Default: the derived routing layers
+    /// (`kopt inspect`: outer layers, inner `signal` layers, and inner `power` layers that already carry tracks)
+    pub layers: Option<Vec<String>>,
 }
 impl Default for RouteCfg {
     fn default() -> Self {
-        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into(), spread: false, rubber_band: false, place: false, rubber_band_parts: false }
+        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into(), spread: false, rubber_band: false, place: false, rubber_band_parts: false, layers: None }
     }
 }
 
