@@ -19,9 +19,10 @@
 //! | `[length]`, `[[length.group]]` | `kopt check length` / `kopt tune` rule groups (rule packs: `rules/*.toml`) |
 //! | `[tune]` | `kopt tune` (accordion / trombone tuner options) |
 //! | `[stackup]` | copper thickness per layer class (`preset = "jlc-6l"` = JLC06161H-3313: 1 oz outer, 0.5 oz inner); P4 |
+//! | `[[bus]]` | topology-aware bus routing (`kopt route --bus`: fly-by chains, point-to-point lanes, layers, stub limit) |
 //! | `[power]`, `[power.rails.<name>]` | power rails (net, source pads, loads, current, ΔT): `kopt check power`, `kopt power ..` (P4) |
 //! | `[check.power]`, `[check.bom]` | options of `kopt check power` / `kopt check bom` (P3b) |
-//! | `[edge_footprints]`, `[edges]`, `[side]`, `[bus.*]`, `[length_groups.*]`, `[placement]` | Python-only consumers of the legacy `kopt` package (kept so existing files stay valid); free-form |
+//! | `[edge_footprints]`, `[edges]`, `[side]`, `[bus.<name>]`, `[length_groups.*]`, `[placement]` | Python-only consumers of the legacy `kopt` package (kept so existing files stay valid); free-form |
 //!
 //! # Resolved divergences from the former Python reader (`kopt/config.py`)
 //!
@@ -37,6 +38,8 @@
 //! 8. `side.rule` / `side.bottom_allow`: `[gate] bottom_allow` is the key; `side.bottom_allow` is read as its alias
 //!    when `[gate] bottom_allow` is unset ([`Config::bottom_allow`]).
 //! 9. `bus`, `length_groups`: free-form (Python consumers); `length_groups` is superseded by `[[length.group]]` (P3).
+//!    `bus` as an array of tables (`[[bus]]`) is the Rust bus router's ([`BusCfg`]); as a table of tables
+//!    (`[bus.<name>]`) it stays the Python package's free-form section.
 //! 10. `placement`, `route`: `placement` stays free-form (Python); `[route]` is redefined ([`RouteCfg`]).
 //! 11. regex semantics: every pattern is **anchored** (full match, `^(?:..)$`) against the full or the short net name
 //!     (`net_match`); a pattern may be a string **or an array of strings** (OR-ed); `@file` loads one pattern per line
@@ -178,13 +181,89 @@ pub struct Config {
     pub edge_footprints: Table,
     pub edges: Table,
     pub side: SideCfg,
-    pub bus: BTreeMap<String, Table>,
+    /// `[[bus]]` (Rust bus router, [`BusCfg`]) or the legacy free-form `[bus.<name>]` tables
+    pub bus: BusSection,
     pub length_groups: BTreeMap<String, Table>,
     pub placement: Table,
     #[serde(skip)]
     pub path: Option<String>,
     #[serde(skip)]
     pub raw: Option<serde_json::Value>,
+}
+
+// ------------------------------------------------------------------------------------------------------- [[bus]]
+
+/// `bus`: `[[bus]]` entries for `kopt route --bus`, or the legacy `[bus.<name>]` tables of the Python package.
+#[derive(Clone, Debug, Serialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+pub enum BusSection {
+    Buses(Vec<BusCfg>),
+    Legacy(BTreeMap<String, Table>),
+}
+
+impl Default for BusSection {
+    fn default() -> Self {
+        BusSection::Legacy(BTreeMap::new())
+    }
+}
+
+impl BusSection {
+    /// The `[[bus]]` entries (none for the legacy form).
+    pub fn buses(&self) -> &[BusCfg] {
+        match self {
+            BusSection::Buses(v) => v,
+            BusSection::Legacy(_) => &[],
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for BusSection {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        // an array is the Rust schema (strict: unknown keys are errors with their own message); a table is legacy
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            List(Vec<serde_json::Value>),
+            Map(BTreeMap<String, Table>),
+        }
+        match Raw::deserialize(d)? {
+            Raw::List(v) => v.into_iter().enumerate().map(|(i, x)| serde_json::from_value::<BusCfg>(x).map_err(|e| serde::de::Error::custom(format!("[[bus]] #{}: {e}", i + 1)))).collect::<Result<Vec<_>, _>>().map(BusSection::Buses),
+            Raw::Map(m) => Ok(BusSection::Legacy(m)),
+        }
+    }
+}
+
+/// `[[bus]]`: one group of nets routed with a topology (`kopt route --bus`, the `bus-topology` stage).
+///
+/// * `topology = "fly-by"`: every net is a daisy chain through the pads of `chain` in that order (controller,
+///   first memory, second memory, ...); pads on other footprints (terminations) come last. No branch longer than
+///   `stub` leaves the chain.
+/// * `topology = "point-to-point"`: two-pad nets (byte lanes: DQ / DM / DQS) routed pad to pad; `chain` (when
+///   given) names the two ends.
+///
+/// The nets of all buses are routed together by the negotiated-congestion router, on `layers` when given.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct BusCfg {
+    pub name: String,
+    /// nets of the bus (pattern)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub nets: Option<String>,
+    /// `fly-by` | `point-to-point`
+    pub topology: String,
+    /// footprint references in chain order (fly-by: controller first)
+    pub chain: Vec<String>,
+    /// longest stub (branch off the chain) at a chain terminal, mm
+    pub stub: f64,
+    /// copper layers the bus may route on (default: every routing layer)
+    pub layers: Option<Vec<String>>,
+}
+
+impl Default for BusCfg {
+    fn default() -> Self {
+        BusCfg { name: String::new(), nets: None, topology: "fly-by".into(), chain: vec![], stub: 1.0, layers: None }
+    }
 }
 
 // ------------------------------------------------------------------------------------------- [fine_escape] (P1d)
@@ -271,10 +350,13 @@ pub struct RouteCfg {
     /// copper layer takes no new signal routing (vias still pass through it). Default: the derived routing layers
     /// (`kopt inspect`: outer layers, inner `signal` layers, and inner `power` layers that already carry tracks)
     pub layers: Option<Vec<String>>,
+    /// route the `[[bus]]` nets with their topology first (`bus-topology` stage: fly-by chains, point-to-point
+    /// lanes), then the preset on the rest; default off
+    pub bus: bool,
 }
 impl Default for RouteCfg {
     fn default() -> Self {
-        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into(), spread: false, rubber_band: false, place: false, rubber_band_parts: false, layers: None }
+        RouteCfg { preset: "best".into(), budget: "size".into(), wall: None, seed: 0, nets: None, never_worse: "soft".into(), spread: false, rubber_band: false, place: false, rubber_band_parts: false, layers: None, bus: false }
     }
 }
 

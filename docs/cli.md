@@ -71,6 +71,7 @@ Options:
       --rubber-band                  rubber-band the new tracks after routing (`rubber-band`: taut any-angle string pulling, clearances kept; default [route] rubber_band)
       --place                        optimise the placement before routing (`place-opt`: extra-space pre-optimisation, critical loops; options in [place] / [loops]; default [route] place)
       --rubber-band-parts            after routing, rubber-band the components too (`rubber-band-parts`: movable parts slide to shorten their new tracks and critical loops, the tracks follow; then the tracks again; implies --rubber-band; default [route] rubber_band_parts)
+      --bus                          route the `[[bus]]` nets with their topology first (`bus-topology`: fly-by daisy chains, point-to-point lanes, per-bus layers and stub limit), then the preset on the rest; the bus nets keep the bus route (`--preset noop`: the buses only; default [route] bus)
   -h, --help                         Print help
   -V, --version                      Print version
 ```
