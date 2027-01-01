@@ -2,6 +2,20 @@
 
 ## 0.2.0 (unreleased)
 
+### Topology-aware bus routing (fly-by DDR)
+
+- `[[bus]]` entries (`name`, `nets`, `topology = "fly-by" | "point-to-point"`, `chain`, `stub`, `layers`) and
+  `kopt route --bus` (or `[route] bus = true`): the `bus-topology` stage routes each fly-by net as a daisy chain
+  through the `chain` footprints in order (controller -> first DRAM -> second DRAM, then terminations) and each
+  point-to-point net pad to pad, instead of the Steiner trees every other router builds (on the imx6 rex board the
+  tree route left a 69.8 mm stub on DRAM_A3). The negotiated-congestion router of `pathfinder-v1` does it in a new
+  chain mode (`RouteOpts::chains`): one leg per consecutive pair of terminals, the earlier legs walled off for the
+  later ones except within `stub` mm of their shared terminal; `RouteOpts::net_layers` keeps a bus on its layers.
+  Then the preset routes the rest of the board and the bus nets are put back as the bus stage left them (the
+  legality guard drops the preset's copper that conflicts with them). `--preset noop` routes the buses only.
+- Off by default: without `[[bus]]` the stage is the identity and no preset changes. The legacy `[bus.<name>]`
+  tables of the Python package still load (as before, free-form).
+
 ### Routing layer allowlist
 
 - `[route] layers = ["F.Cu", "In2.Cu", "B.Cu"]` (or `kopt route --layers F.Cu,In2.Cu,B.Cu`): the router puts new

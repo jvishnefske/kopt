@@ -77,6 +77,9 @@ pub struct Params<'a> {
     /// work-unit meter (zoo budget): every node expansion costs one unit, charged in chunks of 1024; when it
     /// refuses, the search stops as at the deadline (`State::aborted`). None = no metering (the CLI default)
     pub meter: Option<&'a crate::zoo::budget::Budget>,
+    /// layers (grid index) the searching net may put tracks on; empty: every layer. A cell on another layer is
+    /// only passed through by a via (`RouteOpts::net_layers`)
+    pub layers: &'a [bool],
 }
 
 /// Conflict kernels of one net: the global (worst class pair) set, and the region set for its narrow track cells
@@ -268,7 +271,11 @@ impl State {
                     inx = x - (pu % nx) as i64;
                 }
             }
+            let planar = p.layers.is_empty() || p.layers[l];
             for k in 0..8 {
+                if !planar {
+                    break;
+                }
                 let (yy, xx) = (y + DY[k], x + DX[k]);
                 if yy < y0 || yy > y1 || xx < x0 || xx > x1 {
                     if self.inb(yy, xx) {
@@ -569,7 +576,7 @@ mod tests {
         st.tgt[ny * nx - 1] = 1;
         let kh = vec![];
         let past = std::time::Instant::now();
-        let p = Params { pres: 0.0, via_cost: 10.0, dirs: &[0], dirpen: 0.0, bendpen: 0.0, k_hh: &kh, hh_back: 0, narrow: &[], rvia: &[], deadline: Some(past), hard: false, meter: None };
+        let p = Params { pres: 0.0, via_cost: 10.0, dirs: &[0], dirpen: 0.0, bendpen: 0.0, k_hh: &kh, hh_back: 0, narrow: &[], rvia: &[], deadline: Some(past), hard: false, meter: None, layers: &[] };
         // a heuristic that cannot guide (target box = whole grid) makes it a flood
         let (path, touched) = st.search(&mask, &vmask, 0, &[0], [0, 599, 0, 599], [0, 599, 0, 599], &p);
         assert!(path.is_empty() && !touched && st.aborted);
@@ -594,7 +601,7 @@ mod tests {
         let src = [2 * nx];
         st.tgt[2 * nx + 8] = 1;
         let kh = vec![];
-        let p = Params { pres: 0.0, via_cost: 10.0, dirs: &[0], dirpen: 0.0, bendpen: 0.0, k_hh: &kh, hh_back: 0, narrow: &[], rvia: &[], deadline: None, hard: false, meter: None };
+        let p = Params { pres: 0.0, via_cost: 10.0, dirs: &[0], dirpen: 0.0, bendpen: 0.0, k_hh: &kh, hh_back: 0, narrow: &[], rvia: &[], deadline: None, hard: false, meter: None, layers: &[] };
         let (path, _) = st.search(&mask, &vmask, 0, &src, [0, 4, 0, 8], [2, 2, 8, 8], &p);
         assert_eq!(*path.first().unwrap(), 2 * nx);
         assert_eq!(*path.last().unwrap(), 2 * nx + 8);

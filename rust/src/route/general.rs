@@ -77,6 +77,34 @@ pub struct RouteOpts {
     /// completion pass of the legalizer: every routed net the conflict legalizer drops is routed once more with the
     /// kept nets' copper as walls; those that find a path are kept too
     pub complete: bool,
+    /// fly-by / point-to-point topology per net (`[[bus]]`, `zoo/stages/bus.rs`): the footprint references in chain
+    /// order. Such a net is routed as a chain of legs between consecutive terminal components (the pads of the
+    /// first reference, then the next ...; pads of other footprints, e.g. terminations, last), never as a tree:
+    /// the copper of the earlier legs is a wall for the later ones except within `Chain::stub` of the terminals
+    /// of the leg. Empty (the default): every net is a tree, as before.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub chains: BTreeMap<String, Chain>,
+    /// per net: the copper layers it may put tracks on (vias still pass the others); a net not listed: every
+    /// routing layer (`[[bus]] layers`)
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub net_layers: BTreeMap<String, Vec<String>>,
+}
+
+/// What `Router::route_chain` found for one net.
+struct ChainRoute {
+    paths: Vec<Vec<usize>>,
+    own: Vec<usize>,
+    groups: usize,
+    ok: bool,
+}
+
+/// The topology of a chain net (`RouteOpts::chains`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Chain {
+    /// footprint references in chain order
+    pub refs: Vec<String>,
+    /// mm around a chain terminal within which a later leg may touch an earlier one (the stub at that terminal)
+    pub stub: f64,
 }
 
 impl Default for RouteOpts {
@@ -111,6 +139,8 @@ impl Default for RouteOpts {
             skip: vec![],
             partial: false,
             complete: false,
+            chains: BTreeMap::new(),
+            net_layers: BTreeMap::new(),
         }
     }
 }
@@ -399,6 +429,13 @@ pub struct Router {
     pub hard: bool,
     /// work-unit meter of every search (zoo budget; `Runner::meter`); None = unmetered
     pub meter: Option<std::sync::Arc<crate::zoo::budget::Budget>>,
+    /// chain nets (`RouteOpts::chains`): per net, the chain rank of each terminal component (index as in `comps`)
+    /// and the stub radius in grid cells
+    pub chain: HashMap<String, (Vec<usize>, i64)>,
+    /// `RouteOpts::net_layers` per class-free net name: allowed grid layers
+    pub net_layers: HashMap<String, Vec<bool>>,
+    /// the allowed layers of the net `route_net` is routing (empty: all)
+    cur_layers: Vec<bool>,
 }
 
 /// A terminal component whose flood stays under this many cells is walled in (`Router::pockets`).
@@ -538,13 +575,21 @@ impl Router {
             pocket: HashMap::new(),
             hard: false,
             meter: None,
+            chain: HashMap::new(),
+            net_layers: HashMap::new(),
+            cur_layers: vec![],
             g,
         };
+        for (n, ls) in &o.net_layers {
+            r.net_layers.insert(n.clone(), r.g.layers.iter().map(|l| ls.contains(l)).collect());
+        }
         for n in nets {
             let items = by_net.get(n.as_str()).cloned().unwrap_or_default();
             let comps = conn::components(&items);
             let k = r.g.cls_of[n];
             let mut cells_out = vec![];
+            let mut ranks = vec![];
+            let order = o.chains.get(n);
             let mut stub = HashMap::new();
             for comp in &comps {
                 let mut cs: BTreeSet<usize> = BTreeSet::new();
@@ -569,6 +614,11 @@ impl Router {
                 }
                 if !cs.is_empty() {
                     cells_out.push(cs.into_iter().collect::<Vec<_>>());
+                    if let Some(order) = order {
+                        // the earliest chain footprint with a pad in the component; none (a termination): last
+                        let rank = comp.iter().filter(|&&i| items[i].kind == Kind::Pad).filter_map(|&i| order.refs.iter().position(|r| *r == items[i].refd)).min();
+                        ranks.push(rank.unwrap_or(order.refs.len()));
+                    }
                 } else {
                     let refds: BTreeSet<String> = comp.iter().map(|&i| items[i].refd.clone()).filter(|x| !x.is_empty()).collect();
                     r.unusable_refd.entry(n.clone()).or_default().extend(refds);
@@ -579,6 +629,10 @@ impl Router {
                 r.unreachable.push(n.clone());
             }
             r.comps.insert(n.clone(), cells_out);
+            if let Some(order) = order {
+                let cells = (order.stub.max(0.0) / r.g.p).ceil() as i64;
+                r.chain.insert(n.clone(), (ranks, cells));
+            }
             r.stub.insert(n.clone(), stub);
             r.ncomp0.insert(n.clone(), n0);
         }
@@ -651,7 +705,7 @@ impl Router {
             tx0 = tx0.min(x as i64);
             tx1 = tx1.max(x as i64);
         }
-        let p = Params { pres: self.pres, via_cost: self.via_cost, dirs: &self.dirs, dirpen: self.dirpen, bendpen: self.bendpen, k_hh: &self.khh, hh_back: self.hh_back, narrow: &self.g.breg[k], rvia: &self.g.vreg[k], deadline: self.deadline, hard: self.hard, meter: self.meter.as_deref() };
+        let p = Params { pres: self.pres, via_cost: self.via_cost, dirs: &self.dirs, dirpen: self.dirpen, bendpen: self.bendpen, k_hh: &self.khh, hh_back: self.hh_back, narrow: &self.g.breg[k], rvia: &self.g.vreg[k], deadline: self.deadline, hard: self.hard, meter: self.meter.as_deref(), layers: &self.cur_layers };
         let (mask, vmask) = (&self.g.mask[k], &self.g.vmask[k]);
         self.st.search(mask, vmask, ni, src, win, [ty0, ty1, tx0, tx1], &p)
     }
@@ -822,6 +876,13 @@ impl Router {
     }
 
     pub fn route_net(&mut self, n: &str) -> bool {
+        self.cur_layers = self.net_layers.get(n).cloned().unwrap_or_default();
+        let ok = self.route_net_in(n);
+        self.cur_layers.clear();
+        ok
+    }
+
+    fn route_net_in(&mut self, n: &str) -> bool {
         let k = self.g.cls_of[n];
         let ni = self.g.ni[n];
         let mut saved: Vec<(bool, usize, i32)> = vec![];
@@ -849,6 +910,12 @@ impl Router {
         // completed. Without `partial` that is a failure, found without a search.
         if ok && !self.partial && remaining.iter().any(|c| c.1 != remaining[0].1) {
             ok = false;
+        }
+        if ok && self.chain.contains_key(n) {
+            let c = self.route_chain(n, k, ni, &pk);
+            (paths, groups, ok) = (c.paths, c.groups, c.ok);
+            own.extend(c.own);
+            remaining.clear();
         }
         while ok && !remaining.is_empty() {
             let (first, pid) = remaining.remove(0);
@@ -983,6 +1050,152 @@ impl Router {
             self.routed.insert(n.clone(), true);
         }
         done
+    }
+
+    /// Chain mode of `route_net` (`RouteOpts::chains`): the terminal components in chain order (rank, then index),
+    /// one leg from each to the next. The source of a leg is the previous terminal alone (never the copper of the
+    /// earlier legs), and that copper, grown by the track / via exclusion kernels, is walled off for the later legs
+    /// except within the chain's stub radius of the leg's own terminals, so the net stays a chain with stubs of at most
+    /// that length. A leg that finds no path ends the chain there (`partial`: the next leg starts at the next
+    /// terminal). Returns the legs, the via cells they use, the number of groups left apart (1 = connected) and
+    /// whether the net counts as routed.
+    fn route_chain(&mut self, n: &str, k: usize, ni: i32, pk: &[i32]) -> ChainRoute {
+        let (mut paths, mut own, mut ok) = (vec![], vec![], true);
+        let plane = self.g.ny * self.g.nx;
+        let (nx, ny, nl) = (self.g.nx as i64, self.g.ny as i64, self.g.l);
+        let (rank, stub_cells) = self.chain[n].clone();
+        let comps = self.comps[n].clone();
+        let mut ord: Vec<usize> = (0..comps.len()).collect();
+        ord.sort_by_key(|&i| (rank[i], i));
+        let all_term: HashSet<usize> = comps.iter().flatten().cloned().collect();
+        // cells set to BLOCK for the later legs (flat index, old mask value); via cells likewise
+        let mut saved_t: Vec<(usize, i32)> = vec![];
+        let mut saved_v: Vec<(usize, i32)> = vec![];
+        let mut groups = 1usize;
+        for w in 1..ord.len() {
+            let (a, b) = (ord[w - 1], ord[w]);
+            let src: Vec<usize> = comps[a].clone();
+            let tg: Vec<usize> = comps[b].clone();
+            if pk[a] != pk[b] && (pk[a] >= 0 || pk[b] >= 0) {
+                groups += 1;
+                continue;
+            }
+            // the stub zone of this leg: within chain_stub (at least one cell) of either terminal, in the plane
+            let s = stub_cells.max(1);
+            let mut zone: HashSet<usize> = HashSet::new();
+            for &f in src.iter().chain(&tg) {
+                let (_, y, x) = self.g.unflat(f);
+                for dy in -s..=s {
+                    for dx in -s..=s {
+                        let (yy, xx) = (y as i64 + dy, x as i64 + dx);
+                        if yy >= 0 && xx >= 0 && yy < ny && xx < nx && dy * dy + dx * dx <= s * s {
+                            zone.insert((yy * nx + xx) as usize);
+                        }
+                    }
+                }
+            }
+            // open the zone for this leg (walls of earlier legs inside it are lifted, then put back)
+            let mut lifted_t: Vec<(usize, i32)> = vec![];
+            let mut lifted_v: Vec<(usize, i32)> = vec![];
+            for &(f, old) in &saved_t {
+                if zone.contains(&(f % plane)) && self.g.mask[k][f] == BLOCK {
+                    lifted_t.push((f, self.g.mask[k][f]));
+                    self.g.mask[k][f] = old;
+                }
+            }
+            for &(c, old) in &saved_v {
+                if zone.contains(&c) && self.g.vmask[k][c] == BLOCK {
+                    lifted_v.push((c, self.g.vmask[k][c]));
+                    self.g.vmask[k][c] = old;
+                }
+            }
+            for &f in &tg {
+                self.st.tgt[f] = 1;
+            }
+            let mut src_s = src.clone();
+            src_s.sort();
+            let (p0, touched) = self.search(k, ni, &src_s, &tg, false);
+            let mut path = p0;
+            if path.is_empty() && touched && !self.hard {
+                path = self.search(k, ni, &src_s, &tg, true).0;
+            }
+            for &f in &tg {
+                self.st.tgt[f] = 0;
+            }
+            for (f, v) in lifted_t {
+                self.g.mask[k][f] = v;
+            }
+            for (c, v) in lifted_v {
+                self.g.vmask[k][c] = v;
+            }
+            if path.is_empty() {
+                if !self.partial || self.st.aborted {
+                    ok = false;
+                    break;
+                }
+                groups += 1;
+                continue;
+            }
+            // wall this leg off for the later ones: its track cells grown by the track kernel on their layer, its
+            // vias grown by the via-track kernel on every layer and the via-via kernel in the via plane
+            let mut grow_t: Vec<(usize, i64, i64)> = vec![];
+            let mut grow_v: Vec<(i64, i64)> = vec![];
+            for (i, &f) in path.iter().enumerate() {
+                let (l, y, x) = self.g.unflat(f);
+                grow_t.push((l, y as i64, x as i64));
+                if i > 0 && path[i - 1] / plane != f / plane {
+                    let c = f % plane;
+                    self.st.own_vtmp[c] += 1;
+                    own.push(c);
+                    grow_v.push((y as i64, x as i64));
+                }
+            }
+            let wall_t = |f: usize, saved_t: &mut Vec<(usize, i32)>, mask: &mut [i32]| {
+                if !all_term.contains(&f) && mask[f] != BLOCK {
+                    saved_t.push((f, mask[f]));
+                    mask[f] = BLOCK;
+                }
+            };
+            for &(l, y, x) in &grow_t {
+                for &(dy, dx) in &self.kt {
+                    let (yy, xx) = (y + dy, x + dx);
+                    if yy >= 0 && xx >= 0 && yy < ny && xx < nx {
+                        let f = l * plane + (yy * nx + xx) as usize;
+                        wall_t(f, &mut saved_t, &mut self.g.mask[k]);
+                    }
+                }
+            }
+            for &(y, x) in &grow_v {
+                for &(dy, dx) in &self.kvt {
+                    let (yy, xx) = (y + dy, x + dx);
+                    if yy >= 0 && xx >= 0 && yy < ny && xx < nx {
+                        for l in 0..nl {
+                            let f = l * plane + (yy * nx + xx) as usize;
+                            wall_t(f, &mut saved_t, &mut self.g.mask[k]);
+                        }
+                    }
+                }
+                for &(dy, dx) in &self.kvv {
+                    let (yy, xx) = (y + dy, x + dx);
+                    if yy >= 0 && xx >= 0 && yy < ny && xx < nx {
+                        let c = (yy * nx + xx) as usize;
+                        if self.g.vmask[k][c] != BLOCK {
+                            saved_v.push((c, self.g.vmask[k][c]));
+                            self.g.vmask[k][c] = BLOCK;
+                        }
+                    }
+                }
+            }
+            // the track cells of the leg itself stay walled too (kernel (0, 0) is in kt)
+            paths.push(path);
+        }
+        for (f, v) in saved_t.into_iter().rev() {
+            self.g.mask[k][f] = v;
+        }
+        for (c, v) in saved_v.into_iter().rev() {
+            self.g.vmask[k][c] = v;
+        }
+        ChainRoute { paths, own, groups, ok }
     }
 
     /// Pocket id per terminal component of `n` (index as in `self.comps[n]`): -1 when its flood on the net's masks

@@ -35,8 +35,9 @@ use crate::zoo::registry::{registry, Entry};
 use crate::zoo::stages::part_band::PartBand;
 use crate::zoo::stages::place_opt::PlaceOpt;
 use crate::zoo::stages::post_opt::PostOpt;
+use crate::zoo::stages::bus::BusFlow;
 use crate::zoo::stages::spread::Spread;
-use crate::zoo::{Kind, Pipeline};
+use crate::zoo::{Kind, Pipeline, Stage};
 use crate::zoo::{Board, Budget, IrCache};
 
 #[derive(Args, Debug, Clone)]
@@ -105,6 +106,11 @@ pub struct RouteArgs {
     /// rubber_band_parts)
     #[arg(long)]
     pub rubber_band_parts: bool,
+    /// route the `[[bus]]` nets with their topology first (`bus-topology`: fly-by daisy chains, point-to-point lanes,
+    /// per-bus layers and stub limit), then the preset on the rest; the bus nets keep the bus route (`--preset
+    /// noop`: the buses only; default [route] bus)
+    #[arg(long)]
+    pub bus: bool,
 }
 
 /// Budget weight of `spread-place` against the router's 95 when `--spread` wraps a preset.
@@ -116,6 +122,8 @@ pub const RUBBER_BAND_FUND: u64 = 12;
 /// What the steps before leave `rubber-band-parts`, in `cost_units` of its board (its obstacle build, the legality
 /// guard and two fast scores take about 6 of them per attempt; the slides the rest).
 pub const PART_BAND_FUND: u64 = 64;
+/// Percent of the router's budget that `bus-topology` takes when `--bus` wraps a preset.
+pub const BUS_SHARE: u64 = 50;
 
 /// What `kopt route` wraps around the preset.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -126,6 +134,8 @@ pub struct Flow {
     pub rubber_band_parts: bool,
     /// millimetres of `[place] max_move` that `place-opt` leaves to `rubber-band-parts` when both run
     pub leave: f64,
+    /// `bus-topology` before the preset, bus nets kept (`--bus`)
+    pub bus: bool,
 }
 
 impl Flow {
@@ -138,11 +148,13 @@ impl Flow {
         let place = a.place || r.place;
         let p = crate::placement::PlaceParams::new(cfg)?;
         let leave = if place && parts { p.band_max_move.min(p.max_move / 2.0) } else { 0.0 };
-        Ok(Flow { spread: a.spread || r.spread, place, rubber_band: a.rubber_band || r.rubber_band || parts, rubber_band_parts: parts, leave })
+        let bus = a.bus || r.bus;
+        anyhow::ensure!(!bus || !cfg.bus.buses().is_empty(), "--bus (or [route] bus) needs [[bus]] entries in kopt.toml");
+        Ok(Flow { spread: a.spread || r.spread, place, rubber_band: a.rubber_band || r.rubber_band || parts, rubber_band_parts: parts, leave, bus })
     }
 
     pub fn any(&self) -> bool {
-        self.spread || self.place || self.rubber_band || self.rubber_band_parts
+        self.spread || self.place || self.rubber_band || self.rubber_band_parts || self.bus
     }
 
     /// footprints may move
@@ -151,7 +163,7 @@ impl Flow {
     }
 
     fn before(&self) -> String {
-        format!("{}{}", if self.spread { "spread-place+" } else { "" }, if self.place { "place-opt+" } else { "" })
+        format!("{}{}{}", if self.spread { "spread-place+" } else { "" }, if self.place { "place-opt+" } else { "" }, if self.bus { "bus-topology+" } else { "" })
     }
 
     fn after(&self) -> String {
@@ -181,7 +193,8 @@ pub fn wrap_flow(entry: &Entry, f: &Flow) -> Entry {
         p = p.then(PlaceOpt { name: "place-opt".into(), leave: f.leave }, PLACE_SHARE);
         left -= PLACE_SHARE;
     }
-    p = p.then_same_seed(entry.stage.clone(), left);
+    let router: Arc<dyn Stage> = if f.bus { Arc::new(BusFlow { name: format!("bus-topology+{}", entry.name), inner: entry.stage.clone(), share: BUS_SHARE }) } else { entry.stage.clone() };
+    p = p.then_same_seed(router, left);
     if f.rubber_band {
         p = p.then_funded(Arc::new(PostOpt::rubber_band()), RUBBER_BAND_FUND);
     }
@@ -639,7 +652,7 @@ mod tests {
         let args = |s: &str| W::try_parse_from(s.split_whitespace()).unwrap().a;
         let cfg = crate::config::Config::default();
         let f = Flow::new(&cfg, &args("x b.kicad_pcb --place --rubber-band-parts")).unwrap();
-        assert_eq!(f, Flow { spread: false, place: true, rubber_band: true, rubber_band_parts: true, leave: 0.5 });
+        assert_eq!(f, Flow { spread: false, place: true, rubber_band: true, rubber_band_parts: true, leave: 0.5, bus: false });
         assert!(f.moves_parts() && f.any());
         let mut c2 = crate::config::Config::parse("[route]\nplace = true\nrubber_band_parts = true\n[place]\nmax_move = 10\nband_max_move = 2\n").unwrap();
         c2.validate().unwrap();

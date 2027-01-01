@@ -1379,6 +1379,11 @@ pub(crate) mod tests {
                "poly": [[x - w / 2.0, y - h / 2.0], [x + w / 2.0, y - h / 2.0], [x + w / 2.0, y + h / 2.0], [x - w / 2.0, y + h / 2.0]]})
     }
 
+    /// `row` for other test modules.
+    pub fn row_fp(r: &str, x: f64, y: f64, pitch: f64, nets: &[&str]) -> Value {
+        row(r, x, y, pitch, nets)
+    }
+
     /// A pad row footprint: `nets` left to right at `pitch`, centred at (x, y), pads w x h.
     fn row(r: &str, x: f64, y: f64, pitch: f64, nets: &[&str]) -> Value {
         let n = nets.len() as f64;

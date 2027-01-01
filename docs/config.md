@@ -54,7 +54,8 @@ per line (blank lines and `#` comments skipped); a relative `@file` resolves aga
 
 | section | used by | main keys |
 |---|---|---|
-| `[route]` | `kopt route` defaults | `preset` (best), `budget` (size \| auto \| number), `wall` (s), `seed`, `nets`, `never_worse` (soft \| strict \| off), `spread` (false), `rubber_band` (false), `place` (false), `rubber_band_parts` (false), `layers` (allowlist of copper layers the router may use; default the derived routing layers) |
+| `[route]` | `kopt route` defaults | `preset` (best), `budget` (size \| auto \| number), `wall` (s), `seed`, `nets`, `never_worse` (soft \| strict \| off), `spread` (false), `rubber_band` (false), `place` (false), `rubber_band_parts` (false), `layers` (allowlist of copper layers the router may use; default the derived routing layers), `bus` (false: `kopt route --bus`) |
+| `[[bus]]` | `bus-topology` (`kopt route --bus`) | `name`, `nets` (pattern), `topology` (fly-by \| point-to-point), `chain` (references in order, controller first; fly-by needs it), `stub` (1.0 mm: longest branch off the chain at a terminal), `layers` (default every routing layer) |
 | `[spread]` | `spread-place` (`kopt route --spread`) | `movable`, `freeze` (reference patterns), `max_move` (2.0 mm), `step` (0.5 mm), `halo` (1.0 pitch), `wirelength_weight` (0.25), `rounds` (24), `max_net_pads` (16) |
 | `[place]` | `place-opt` (`kopt place`, `kopt route --place`), `rubber-band-parts` | `movable` (default `[gate] movable`, else `(C\|R\|L\|FB\|D\|TP)\d+`), `freeze`, `max_move` (default `[gate] max_move`), `step` (0.5 mm), `rotate` (false), `extra_space` (1.5; 1 = off), `halo` (0.5 pitch), `wirelength_weight` (0.25), `rounds` (24), `max_net_pads` (16), `edge_slide` (false), `band_max_move` (min of `max_move` and 1.0 mm), `band_input_copper` (false) |
 | `[loops]`, `[[loops.loop]]` | critical loops: placement cost, `kopt check loops` | `detect` (true), `connector_weight` (4), `bypass_weight` (3), `converter_weight` (6), `area_weight` (0.25), `ground`, `power`, `connectors`, `tvs`, `ignore` (patterns), `bulk_min_uf` (10), `bypass_reach` (25 mm), `fb_keepaway` (3 mm), `max_net_pads` (24); loops: `name`, `nodes` (`REF.PAD` or `REF`), `weight`, `closed` |
@@ -71,9 +72,33 @@ per line (blank lines and `#` comments skipped); a relative `@file` resolves aga
 | `[power]`, `[power.rails.<name>]` | `kopt check power`, `kopt power` | `dt`; per rail `net`, `current`, `source`, `clusters` |
 | `[check.power]`, `[check.bom]` | `kopt check power` / `bom` | `via_fail`; `field`, `table`, `basic_class`, `exceptions`, stock limits |
 | `[kicad]` | tool discovery | `cli`, `python`, `pythonpath` (trusted sources only, see above) |
-| `[rank]`, `[edge_footprints]`, `[edges]`, `[side]`, `[bus.*]`, `[length_groups.*]`, `[placement]` | the deprecated Python engine | kept so existing files stay valid |
+| `[rank]`, `[edge_footprints]`, `[edges]`, `[side]`, `[bus.<name>]`, `[length_groups.*]`, `[placement]` | the deprecated Python engine | kept so existing files stay valid (`[bus.<name>]` tables are the legacy form; `[[bus]]` arrays are the Rust bus router's) |
 
 `kopt config show` prints every key with its default; `kopt config --schema` documents each one.
+
+## Bus routing (`[[bus]]`)
+
+`kopt route --bus` routes the `[[bus]]` nets first with their topology, then the preset on everything else; the bus
+nets keep what the bus stage made (the preset's copper on them would be tree branches). `--preset noop` routes the
+buses only. Each fly-by net is a daisy chain through the pads of `chain` in that order, then the net's other pads
+(terminations); a point-to-point net goes pad to pad. All bus nets are negotiated together (the PathFinder router
+of `pathfinder-v1` in chain mode): a later leg of a chain may not touch an earlier one except within `stub` mm of
+the terminal between them. A DDR3 example (i.MX6 controller U1, memories U2 then U3):
+
+```toml
+[[bus]]
+name = "addr-cmd"
+nets = 'DRAM_(A\d+|SDBA\d|RAS_B|CAS_B|WE_B|CS0_B|SDCKE0|SDODT0|RESET_B|CLK1_[PN])'
+topology = "fly-by"
+chain = ["U1", "U2", "U3"]      # a net that does not visit U2 is chained U1 -> U3
+stub = 1.0
+
+[[bus]]
+name = "lanes"
+nets = 'DRAM_(D\d+|DQM\d|DQS\d_[PN])'
+topology = "point-to-point"
+layers = ["F.Cu", "B.Cu"]
+```
 
 ## Examples
 
