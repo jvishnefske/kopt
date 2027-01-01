@@ -22,6 +22,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 KOPT_RS = os.environ.get('KOPT_RS', str(ROOT / 'rust' / 'target' / 'release' / 'kopt-rs'))
 CG = ROOT / 'corpus-gen' / 'target' / 'release' / 'corpus-gen'
+sys.path.insert(0, str(ROOT))
+
+from kopt.safe_paths import checked_path  # noqa: E402
 
 
 def before(model):
@@ -37,7 +40,6 @@ def before(model):
 
 
 def kicad_after(model, edits, work):
-    sys.path.insert(0, str(ROOT))
     from kopt import connectivity, rs_bridge
     from kopt.project import load_board
     name = model.name[:-len('.model.json')]
@@ -63,10 +65,11 @@ def main():
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--work', default=None)
     a = ap.parse_args()
-    work = Path(a.work or (Path(a.out).resolve().parent / 'probe-work'))
+    out = Path(checked_path(a.out))
+    work = Path(checked_path(a.work or out.parent / 'probe-work'))
     res = []
     for m in a.models:
-        m = Path(m).resolve()
+        m = Path(checked_path(m))
         name = m.name.replace('.model.json', '').replace('.json', '')
         w = work / f'{m.parent.parent.name}-{name}'
         if w.exists():
@@ -97,7 +100,7 @@ def main():
                 rec['kicad_unrouted_after'] = f'apply failed: {type(e).__name__}: {e}'
         res.append(rec)
         print(json.dumps({k: v for k, v in rec.items() if k not in ('stderr_tail', 'model')}), flush=True)
-        Path(a.out).write_text(json.dumps(res, indent=1))
+        out.write_text(json.dumps(res, indent=1))
 
 
 if __name__ == '__main__':

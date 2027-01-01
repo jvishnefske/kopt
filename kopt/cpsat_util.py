@@ -147,6 +147,7 @@ def sleep_job(job, em):
     """Fake slow solver: silent compute for job['seconds'] (heartbeat thread must still speak)."""
     end = time.time() + job.get('seconds', 5)
     em.update(phase='sleep')
+    acc = 0
     while time.time() < end and not em.stop.is_set():
-        sum(i * i for i in range(20000))
-    return {'status': 'INTERRUPTED' if em.stop.is_set() else 'OK'}
+        acc = (acc + sum(i * i for i in range(20000))) % 1000003
+    return {'status': 'INTERRUPTED' if em.stop.is_set() else 'OK', 'work': acc}

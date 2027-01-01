@@ -35,6 +35,8 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / 'scripts'))
 
+from kopt.safe_paths import checked_path, checked_program  # noqa: E402
+
 
 def key(r):
     s = r['score']
@@ -121,7 +123,7 @@ def main():
     ap.add_argument('--keep', action='store_true', help='keep the refilled copies and DRC reports')
     ap.add_argument('--keep-drc', action='store_true', help='keep only the DRC reports: <board>/base.drc.json and '
                     '<board>/<entry>/drc.json (per-item checks by position without a second KiCad pass)')
-    ap.add_argument('--wall', default='180', help='wall cap of the re-run (s; the arena standard 180). A loaded machine may '
+    ap.add_argument('--wall', type=float, default=180, help='wall cap of the re-run (s; the arena standard 180). A loaded machine may '
                     'need more: the cap is a safety deadline, budget-limited runs are deterministic without it')
     a = ap.parse_args()
     from kopt.project import kicad_cli
@@ -129,9 +131,11 @@ def main():
     import truth_score
     import drc_diff
     cli = kicad_cli()
-    out = Path(a.out).resolve()
+    out = Path(checked_path(a.out))
+    engine = checked_program(a.kopt_rs)
+    writeback_engine = checked_program(a.writeback_kopt_rs) if a.writeback_kopt_rs else engine
     out.mkdir(parents=True, exist_ok=True)
-    recs = [json.loads(l) for l in open(a.records) if l.strip()]
+    recs = [json.loads(l) for l in open(checked_path(a.records)) if l.strip()]
     recs = [r for r in recs if r.get('meta') and r['seed'] == a.seed]
     by = {}
     for r in recs:
@@ -184,17 +188,17 @@ def main():
             ad.mkdir()
             try:
                 om = ad / 'out.model.json'
-                cmd = [a.kopt_rs, 'zoo', 'run', '--algo', r['algo'], '--model', meta['path'], '--seed', r['seed'], '--budget', r['budget'], '--out', om]
+                cmd = [engine, 'zoo', 'run', '--algo', r['algo'], '--model', meta['path'], '--seed', r['seed'], '--budget', r['budget'], '--out', om]
                 if r['algo'].endswith('+w'):
                     cmd += ['--wrap', r.get('wrap') or 'std']
                 wall = next((e for e in r['events'] if e.get('event') == 'wall_cap'), None)
                 if r.get('budget_spec') is not None:
-                    cmd += ['--wall', a.wall]
+                    cmd += ['--wall', f'{a.wall:g}']
                 rep = json.loads(sh(cmd))
                 row['rerun_hash_ok'] = rep['board_out'] == r['board_out']
                 row['wall_cap'] = wall is not None
                 edp = ad / 'edits.json'
-                wb = json.loads(sh([a.writeback_kopt_rs or a.kopt_rs, 'zoo', 'writeback', '--raw', raw, '--model', om, '--out', edp]))
+                wb = json.loads(sh([writeback_engine, 'zoo', 'writeback', '--raw', raw, '--model', om, '--out', edp]))
                 row['writeback'] = wb
                 pcb = stage_board(meta.get('kicad_pcb') or base_pcb, ad / 'board', meta['name'])
                 ed = json.load(open(edp))

@@ -18,6 +18,7 @@ import threading
 import time
 
 from . import rank
+from .safe_paths import ROOTS_ENV
 
 
 class Stop(Exception):
@@ -238,6 +239,8 @@ class Runner:
             raise SystemExit('KOPT_SOLVER_PY not set: run through the kopt flake wrapper')
         env = dict(os.environ)
         env['PYTHONPATH'] = os.environ.get('KOPT_HOME', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        # the worker only opens job files in an allowed directory: this run's work directory is one
+        env[ROOTS_ENV] = os.pathsep.join(x for x in (jobs, env.get(ROOTS_ENV)) if x)
         p = subprocess.Popen([py, '-u', '-m', 'kopt.solver_worker', jp], stdout=subprocess.PIPE, stderr=None,
                              text=True, bufsize=1, env=env)
         result = None
@@ -269,8 +272,11 @@ class Runner:
             result = json.load(open(job['result_path']))
         if result is None:
             result = {'status': 'ERROR', 'rc': rc}
-        elif 'payload_path' in result and os.path.exists(result['payload_path']):
-            result.update(json.load(open(result['payload_path'])))
+        elif 'payload_path' in result:
+            # the worker's fixed name for the big parts; the path it reports is informational
+            payload = os.path.join(jobs, name + '.payload.json')
+            if os.path.exists(payload):
+                result.update(json.load(open(payload)))
         if self.trial is not None:
             self.trial.on_job(job, result, time.time() - tj, counts)
         return result

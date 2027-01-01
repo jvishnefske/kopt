@@ -28,6 +28,8 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / 'scripts'))
 
+from kopt.safe_paths import checked_path, checked_program  # noqa: E402
+
 
 def sh(cmd, **kw):
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, **kw)
@@ -155,13 +157,17 @@ def main():
     ap.add_argument('--kopt-rs', default=str(HERE / 'rust' / 'target' / 'release' / 'kopt-rs'))
     a = ap.parse_args()
     if a.kicad_job:
-        kicad_job(*a.kicad_job)
+        kicad_job(*map(checked_path, a.kicad_job))
         return
     if a.apply_job:
         p, raw, d, name = a.apply_job
-        print(apply_job(p, raw, None, Path(d), name))
+        if os.path.basename(name) != name:
+            raise SystemExit(f'--apply-job: {name} is not a plain file name')
+        print(apply_job(checked_path(p), raw, None, Path(checked_path(d)), name))
         return
-    recs = [json.loads(l) for l in open(a.records) if l.strip()]
+    a.out, a.corpus = checked_path(a.out), checked_path(a.corpus)
+    a.kopt_rs = checked_program(a.kopt_rs)
+    recs = [json.loads(l) for l in open(checked_path(a.records)) if l.strip()]
     algos = a.algos.split(',')
     jobs = {}
     for r in recs:
@@ -169,7 +175,7 @@ def main():
         if not m or r['seed'] != 0 or m.get('kind') != 'real' or not re.search(a.boards, r['board']):
             continue
         for k in ('path', 'kicad_pcb'):
-            m[k] = re.sub(r'^.*/corpus/cache', a.corpus, m[k])
+            m[k] = re.sub(r'^.*/corpus/cache', lambda _: a.corpus, m[k])
         if r['algo'] in algos:
             jobs[(r['board'], r['algo'])] = (r, m)
         jobs.setdefault((r['board'], 'input'), (r, m))

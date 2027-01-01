@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 
+from .safe_paths import checked_path
+
 
 def binary():
     p = os.environ.get('KOPT_RS')
@@ -103,12 +105,7 @@ def run(cmd, project, work, rs_args, out=None):
     rc = subprocess.call(argv)
     if rc != 0:
         raise SystemExit(rc)
-    dst = out or os.path.join(work, 'result.kicad_pcb')
-    if dst.endswith('.kicad_pcb') and os.path.dirname(os.path.abspath(dst)) != ws.proj:
-        tmp_in = ws.pcb
-    else:
-        tmp_in = ws.pcb
-    res = apply_edits(tmp_in, edits, ws.pcb)
+    res = apply_edits(ws.pcb, edits, ws.pcb)
     if out:
         shutil.copy2(ws.pcb, out)
     print(json.dumps({'applied': res, 'board': ws.pcb}), file=sys.stderr)
@@ -121,9 +118,9 @@ def main(argv=None):
         raise SystemExit(__doc__)
     cmd = argv.pop(0)
     if cmd == 'model':
-        export_model(argv[0], argv[1])
+        export_model(checked_path(argv[0]), checked_path(argv[1]))
     elif cmd == 'apply':
-        print(json.dumps(apply_edits(argv[0], argv[1], argv[2])))
+        print(json.dumps(apply_edits(*map(checked_path, argv[:3]))))
     elif cmd in ('route', 'explode'):
         project = argv.pop(0)
         work = 'work-rs'
@@ -132,7 +129,7 @@ def main(argv=None):
             i = argv.index('--work'); work = argv[i + 1]; del argv[i:i + 2]
         if '--out' in argv:
             i = argv.index('--out'); out = argv[i + 1]; del argv[i:i + 2]
-        run(cmd, project, os.path.abspath(work), argv, out)
+        run(cmd, checked_path(project), checked_path(work), argv, checked_path(out) if out else None)
     else:
         raise SystemExit(__doc__)
 

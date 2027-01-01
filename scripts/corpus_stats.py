@@ -12,9 +12,13 @@ Held-out rows are hidden unless --all (implementer agents must not see them); th
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+
+from kopt.safe_paths import checked_path  # noqa: E402
 
 
 FEAT = [('teardrop_zones', 'T'), ('net_tie_footprints', 'N'), ('multi_shape_pads', 'P'), ('padstack_modes', 'S'),
@@ -77,7 +81,7 @@ def main():
     ap.add_argument('--kind')
     ap.add_argument('--md', action='store_true')
     a = ap.parse_args()
-    rs = rows(Path(a.cache))
+    rs = rows(Path(checked_path(a.cache)))
     hidden = [r for r in rs if r['split'] == 'heldout']
     if not a.all:
         rs = [r for r in rs if r['split'] != 'heldout']

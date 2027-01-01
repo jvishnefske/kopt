@@ -486,6 +486,7 @@ def save(model, path):
 
 
 if __name__ == '__main__':
-    m = extract(sys.argv[1])
-    save(m, sys.argv[2])
+    from kopt.safe_paths import checked_path
+    m = extract(checked_path(sys.argv[1]))
+    save(m, checked_path(sys.argv[2]))
     print(len(m['footprints']), 'footprints', len(m['tracks']), 'tracks', len(m['vias']), 'vias')

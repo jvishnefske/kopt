@@ -312,13 +312,13 @@ def _union(pcbnew, polys):
 
 def op_power_strips(a):
     """JOB: {"want": {uuid: rule min width | null}, "cap_outer": 3.4, "cap_inner": 1.2, "prio0": 40, "gap": 0.2,
-    "carve": regex of zone names the strips may overlap (not avoided) | null, "prefix": "KOPT_STRIP"}"""
+    "carve": [names of the zones the strips may overlap (not avoided)], "prefix": "KOPT_STRIP"}"""
     import pcbnew
     src, job, out = a
     J = json.load(open(job))
     want = J['want']
     CAPO, CAPI, PRIO0, GAP = J.get('cap_outer', 3.4), J.get('cap_inner', 1.2), int(J.get('prio0', 40)), J.get('gap', 0.2)
-    carve = re.compile(J['carve']) if J.get('carve') else None
+    carve = set(J.get('carve') or [])
     prefix = J.get('prefix', 'KOPT_STRIP')
     b = _load(src)
     segs = []
@@ -372,7 +372,7 @@ def op_power_strips(a):
         fat = _union(pcbnew, [_capsule(pcbnew, s['a'], s['b'], max(W, s['w'])) for s in ss])
         av = pcbnew.SHAPE_POLY_SET()
         for z in b.Zones():
-            if z.GetIsRuleArea() or z.GetNetname() == net or not z.IsOnLayer(L) or (carve and carve.search(z.GetZoneName() or '')):
+            if z.GetIsRuleArea() or z.GetNetname() == net or not z.IsOnLayer(L) or (z.GetZoneName() or '') in carve:
                 continue
             o = pcbnew.SHAPE_POLY_SET(z.Outline())
             o.Inflate(int(GAP * MM), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, int(0.005 * MM))

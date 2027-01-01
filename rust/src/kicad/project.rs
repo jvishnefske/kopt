@@ -62,7 +62,8 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 pub fn stage(board: &Path, project_of: Option<&Path>, dir: &Path, name: &str, schematic: bool) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let dst = dir.join(format!("{name}.kicad_pcb"));
-    std::fs::copy(board, &dst).map_err(|e| anyhow::anyhow!("copy {}: {e}", board.display()))?;
+    // by content, not `fs::copy`: that keeps the input's mode, and a read-only input must still give a writable copy
+    std::fs::read(board).and_then(|t| std::fs::write(&dst, t)).map_err(|e| anyhow::anyhow!("copy {}: {e}", board.display()))?;
     let src = project_of.unwrap_or(board);
     let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     for c in companions(src, schematic) {

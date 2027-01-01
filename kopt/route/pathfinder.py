@@ -107,7 +107,7 @@ def search(mask, vmask, ni, src, tgt, win, tb, pressT, pressV, hist, pres, via_c
     n = 0
     nvis = 0
     for s in src:
-        if dist[s] != 0.0:
+        if dist[s] > 0.0:      # not queued yet: distances are never negative
             dist[s] = 0.0; prev[s] = -1
             if nvis >= vis.shape[0]:
                 nv2 = np.empty(vis.shape[0] * 2, np.int64); nv2[:nvis] = vis[:nvis]; vis = nv2

@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / 'scripts'))
 
+from kopt.safe_paths import checked_path  # noqa: E402
+
 
 def kicad_count(board, edits, work):
     from kopt import rs_bridge
@@ -43,24 +45,25 @@ def main():
     ap.add_argument('--work')
     a = ap.parse_args()
     import ab_test
-    abp = Path(a.ab)
+    abp = Path(checked_path(a.ab))
+    boards = {'base': checked_path(a.board_base), 'cand': checked_path(a.board_cand)}
     res = json.loads(abp.read_text())
-    work = Path(a.work) if a.work else abp.parent / 'kicad'
+    work = Path(checked_path(a.work)) if a.work else abp.parent / 'kicad'
     for r in res['runs']:
         if 'error' in r or r.get('kicad_unrouted') is not None:
             continue
         ed = abp.parent / r['arm'] / f"s{r['seed']}" / 'edits.json'
         if r.get('reused_from'):
             prev, arm0 = r['reused_from'].rsplit(':', 1)
-            ed = Path(prev).parent / arm0 / f"s{r['seed']}" / 'edits.json'
-        board = a.board_base if r['arm'] == 'base' else a.board_cand
+            ed = Path(checked_path(prev)).parent / arm0 / f"s{r['seed']}" / 'edits.json'
+        board = boards['base' if r['arm'] == 'base' else 'cand']
         r['kicad_unrouted'] = kicad_count(board, ed, work / r['arm'] / f"s{r['seed']}")
         print(r['arm'], r['seed'], 'router', r.get('unrouted'), 'kicad', r['kicad_unrouted'], flush=True)
     base = [r for r in res['runs'] if r['arm'] == 'base']
     cand = [r for r in res['runs'] if r['arm'] == 'cand']
     st = ab_test.compare(base, cand, 'kicad_unrouted')
     res['stats'] = [s for s in res['stats'] if s['metric'] != 'kicad_unrouted'] + [st]
-    res['boards'] = {'base': a.board_base, 'cand': a.board_cand}
+    res['boards'] = boards
     abp.write_text(json.dumps(res, indent=1))
     print(f"| kicad_unrouted | {st['median_base']} | {st['median_cand']} | {st['r']:+.3f} | {st['p']:.4f} |")
     return 0

@@ -21,7 +21,7 @@ jobs:
           V=${GITHUB_REF_NAME#v}
           grep -q "^version = \"$V\"" rust/Cargo.toml
           python3 -c "import json,sys; v=json.load(open('plugins/kicad/metadata.json'))['versions'][0]['version']; sys.exit(v != '$V')"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: x86_64-unknown-linux-musl
       - name: static binary (musl)
