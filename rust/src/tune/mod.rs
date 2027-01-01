@@ -1,7 +1,9 @@
 //! Length / skew (Phase 3): rule groups over the shared length model (`crate::length`), the `length` check of
-//! `kopt check`, and the accordion / trombone tuner of `kopt tune`.
+//! `kopt check`, the accordion / trombone tuner of `kopt tune`, and its shortening half (`shorten`: re-route the
+//! over-long members, `kopt tune --shorten`).
 pub mod check;
 pub mod rules;
+pub mod shorten;
 pub mod tuner;
 
 use std::path::{Path, PathBuf};

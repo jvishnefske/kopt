@@ -4,7 +4,9 @@
 //! 2. measure every `[[length.group]]` with the shared length model and derive the targets from the rules
 //!    (`tune::rules::targets`: reference groups grow over the groups that refer to them, the rest is raised into
 //!    its band);
-//! 3. the accordion / trombone tuner on the selected groups (`tune::tuner`);
+//! 3. with `--shorten` (two-way), the over-long members re-routed alone first (`tune::shorten`), then the accordion /
+//!    trombone tuner on the selected groups (`tune::tuner`); the report gives every member's length and each
+//!    group's spread (skew) before and after;
 //! 4. the tuned model goes the way of `kopt route`'s candidates (`route::deliver`): write-back edits, apply with
 //!    pcbnew on a staged copy, refill with kicad-cli, gate on new KiCad DRC errors and unrouted, repair rounds
 //!    (here: nets with new DRC errors go back to their input copper), `--out` / `--in-place`.
@@ -18,7 +20,7 @@ use super::route::{deliver, out_target, Deliver};
 use super::Global;
 use crate::kicad::project::{resolve_board, stage, Work};
 use crate::length::{LengthModel, Opts};
-use crate::tune::rules::{evaluate, measure, targets, Compiled, GroupReport};
+use crate::tune::rules::{evaluate, measure, targets, Compiled, GroupReport, Member};
 use crate::tune::tuner::{Tuner, DONE};
 use crate::zoo::Board;
 
@@ -67,6 +69,30 @@ pub struct TuneArgs {
     pub work: Option<PathBuf>,
     #[arg(long)]
     pub keep_work: bool,
+    /// two-way matching: first re-route alone every member more than its group's tolerance above the group's
+    /// shortest member (or above max / target), kept when it gets shorter; then meander (default [tune] shorten)
+    #[arg(long)]
+    pub shorten: bool,
+}
+
+/// Per group and far-end part: the spread (longest - shortest member, mm) before and after, and every member's
+/// length after.
+fn skew_table(c: &Compiled, before: &[Member], after: &[Member], sel: &BTreeSet<String>) -> serde_json::Value {
+    let spread = |ms: &[Member], g: &str, to: &str| -> Option<(f64, f64)> {
+        let ls: Vec<f64> = ms.iter().filter(|m| m.group == g && m.to_ref.as_deref() == Some(to)).filter_map(|m| m.length).collect();
+        (!ls.is_empty()).then(|| (ls.iter().cloned().fold(f64::INFINITY, f64::min), ls.iter().cloned().fold(0.0, f64::max)))
+    };
+    let mut rows = vec![];
+    for cg in c.groups.iter().filter(|g| sel.contains(&g.g.name)) {
+        let tos: BTreeSet<&String> = after.iter().chain(before).filter(|m| m.group == cg.g.name).filter_map(|m| m.to_ref.as_ref()).collect();
+        for to in tos {
+            let (b, a) = (spread(before, &cg.g.name, to), spread(after, &cg.g.name, to));
+            let lens: serde_json::Map<String, serde_json::Value> = after.iter().filter(|m| m.group == cg.g.name && m.to_ref.as_ref() == Some(to)).map(|m| (m.short().to_string(), json!(m.length))).collect();
+            rows.push(json!({"group": cg.g.name, "to": to, "spread_before": b.map(|x| x.1 - x.0), "spread_after": a.map(|x| x.1 - x.0),
+                "shortest": a.map(|x| x.0), "longest": a.map(|x| x.1), "tolerance": cg.g.match_, "lengths": lens}));
+        }
+    }
+    json!(rows)
 }
 
 fn verdicts(g: &[GroupReport]) -> serde_json::Value {
@@ -110,14 +136,24 @@ pub fn run(g: &Global, a: TuneArgs) -> anyhow::Result<i32> {
     // the tuner works on the model as extracted (KiCad's track uuids: the write-back rips exactly what it replaced)
     let kraw = crate::model::Model::load(&raw_p)?;
 
-    // measure, targets
+    // measure; two-way: shorten the over-long members first; targets
     let pad_hit = crate::length::PadHit::parse(&c.cfg.pad_hit)?;
-    let (members, before, tgts, notes) = {
-        let lm = LengthModel::new(&kraw, Opts { pad_hit });
-        let members = measure(&lm, &c);
-        let before = evaluate(&c, &members);
+    let members0 = measure(&LengthModel::new(&kraw, Opts { pad_hit }), &c);
+    let before = evaluate(&c, &members0);
+    let (start, shortened) = if a.shorten || cfg.tune.shorten {
+        let (m, log) = crate::tune::shorten::shorten(&kraw, &cfg, &c, &sel, pad_hit)?;
+        for at in &log {
+            let f = |x: &std::collections::BTreeMap<String, f64>| x.iter().map(|(k, v)| format!("{k} {v:.3}")).collect::<Vec<_>>().join(", ");
+            say(g, format!("shorten {}: {} ({} -> {})", crate::config::short_net(&at.net), at.why, f(&at.before), f(&at.after)));
+        }
+        (m, log)
+    } else {
+        (kraw.clone(), vec![])
+    };
+    let (members, tgts, notes) = {
+        let members = if shortened.iter().any(|a| a.kept) { measure(&LengthModel::new(&start, Opts { pad_hit }), &c) } else { members0.clone() };
         let (t, notes) = targets(&c, &members, &cfg.tune, Some(&sel));
-        (members, before, t, notes)
+        (members, t, notes)
     };
     for n in &notes {
         say(g, format!("targets: {n}"));
@@ -127,7 +163,7 @@ pub fn run(g: &Global, a: TuneArgs) -> anyhow::Result<i32> {
 
     // tune
     let t1 = std::time::Instant::now();
-    let mut tu = Tuner::new(kraw.clone(), &cfg.tune, &cfg, &members, &tgts, &sel, pad_hit)?;
+    let mut tu = Tuner::new(start.clone(), &cfg.tune, &cfg, &members, &tgts, &sel, pad_hit)?;
     let need0: f64 = tu.jobs.iter().map(|j| j.need().max(0.0)).sum();
     say(g, format!("tune: {} members of {} with {:.3} mm to add", tu.jobs.iter().filter(|j| j.need() > DONE).count(), sel.iter().cloned().collect::<Vec<_>>().join(","), need0));
     tu.run();
@@ -154,7 +190,8 @@ pub fn run(g: &Global, a: TuneArgs) -> anyhow::Result<i32> {
     }
 
     let rep = json!({"status": "ok", "command": "tune", "board": board.display().to_string(), "rules_file": pack.map(|p| p.display().to_string()),
-        "groups": sel, "targets_notes": notes, "before": vb, "after_model": va, "jobs": jobs, "tune_s": tune_s,
+        "groups": sel, "targets_notes": notes, "before": vb, "after_model": va, "jobs": jobs, "tune_s": tune_s, "shorten": shortened,
+        "skew": skew_table(&c, &members0, &measure(&LengthModel::new(&out_model, Opts { pad_hit }), &c), &sel),
         "left": tu.jobs.iter().filter(|j| j.need() > DONE).map(|j| json!([j.net, j.need()])).collect::<Vec<_>>()});
     let d = Deliver { target, in_place: a.in_place, force: a.force, emit_edits: a.emit_edits.clone(), no_apply: a.no_apply, no_gate: a.no_gate, repair: a.repair, revert_only: true };
     let (code, mut rep) = deliver(g, &d, &cfg, &k, work, &board, &stem, &staged_in, &b, &kraw, &out_model, None, cfg.route.seed, rep, t0)?;
@@ -186,6 +223,10 @@ pub fn run(g: &Global, a: TuneArgs) -> anyhow::Result<i32> {
             rep["wall_s"].as_f64().unwrap_or(0.0),
             rep["out"].as_str().map(|o| format!(" -> {o}")).or_else(|| rep["candidate"].as_str().map(|c| format!("; not written (candidate {c})"))).unwrap_or_default()
         );
+        for r in rep["skew"].as_array().into_iter().flatten() {
+            let mm = |k: &str| r[k].as_f64().map(|v| format!("{v:.3}")).unwrap_or_else(|| "-".into());
+            println!("  {} @{}: spread {} -> {} mm (tolerance {}), {} .. {} mm", r["group"].as_str().unwrap_or(""), r["to"].as_str().unwrap_or(""), mm("spread_before"), mm("spread_after"), mm("tolerance"), mm("shortest"), mm("longest"));
+        }
         if let Some(f) = rep["after"]["failing"].as_array().filter(|f| !f.is_empty()) {
             println!("  still failing: {}", f.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "));
         }

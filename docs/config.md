@@ -67,7 +67,7 @@ per line (blank lines and `#` comments skipped); a relative `@file` resolves aga
 | `[check.drc]` / `[check.parity]` / `[check.unrouted]` | `kopt check` | `refill`, `max_errors`, `ignore_types`; `max_issues`; `source` (kicad \| drc), `max` |
 | `[length]`, `[[length.group]]` | `kopt check length`, `kopt tune` | `unit`, `from`, `to`, `pad_hit`, `pair_suffixes`; groups: `name`, `nets`, `max`, `min`, `match`, `pair_match`, `ref_max`, `ref_min` |
 | `[check.length]` | `kopt check length` | `rules` (a rule pack such as `rules/ddr3-imx6.toml`) |
-| `[tune]` | `kopt tune` | `layers`, `rounds`, meander geometry |
+| `[tune]` | `kopt tune` | `layers`, `rounds`, meander geometry, `shorten` (false: two-way matching, `kopt tune --shorten`) |
 | `[stackup]` | power, length | `preset` (e.g. `jlc-6l`) or copper thickness per layer class |
 | `[power]`, `[power.rails.<name>]` | `kopt check power`, `kopt power` | `dt`; per rail `net`, `current`, `source`, `clusters` |
 | `[check.power]`, `[check.bom]` | `kopt check power` / `bom` | `via_fail`; `field`, `table`, `basic_class`, `exceptions`, stock limits |
@@ -99,6 +99,15 @@ nets = 'DRAM_(D\d+|DQM\d|DQS\d_[PN])'
 topology = "point-to-point"
 layers = ["F.Cu", "B.Cu"]
 ```
+
+## Two-way length matching (`kopt tune --shorten`)
+
+The meander tuner only adds length. With `--shorten` (or `[tune] shorten = true`) `kopt tune` first re-routes,
+alone and in its `[[bus]]` topology, every member that is more than its group's `match` above the group's shortest
+member to the same far-end part (or above `max` / `target`); a re-route is kept when it is legal, the net stays
+complete and its longest far-end path gets shorter with none longer. Then the meanders raise the rest to the
+target. The report lists every attempt, every member's length and each group's spread before and after; lengths
+include the via barrels between the copper layers of the stackup.
 
 ## Examples
 

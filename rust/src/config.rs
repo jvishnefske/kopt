@@ -729,6 +729,10 @@ pub struct TuneCfg {
     pub unzig: bool,
     /// margin kept from the band edges when the targets are derived from the rules (fraction of the tolerance)
     pub band_margin: f64,
+    /// two-way matching: before meandering, re-route alone each member that is more than its group's tolerance
+    /// above the group's shortest member (or above `max` / `target`), kept when shorter (`tune::shorten`;
+    /// `kopt tune --shorten`; default off)
+    pub shorten: bool,
 }
 impl Default for TuneCfg {
     fn default() -> Self {
@@ -747,6 +751,7 @@ impl Default for TuneCfg {
             viatromb: true,
             unzig: true,
             band_margin: 0.25,
+            shorten: false,
         }
     }
 }
