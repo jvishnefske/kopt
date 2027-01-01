@@ -620,7 +620,7 @@ pub mod tests {
     use crate::model::{Attrs, Footprint, Layer, Via};
 
     pub fn layer(name: &str, i: i64, z: f64) -> Layer {
-        Layer { id: i, name: name.into(), user: name.into(), index: i, z: Some(z), kind: None }
+        Layer { id: i, name: name.into(), user: name.into(), index: i, z: Some(z), kind: None, no_route: false }
     }
 
     /// Four copper layers: F (z 0, 0.035), In1 (0.1344), In2 (0.7019), B (0.8288, 0.035); mid-planes 0.0175,

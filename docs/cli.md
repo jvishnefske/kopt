@@ -54,9 +54,10 @@ Options:
       --nets <NETS>                  write back only changes on nets matching this (anchored regex, @file)
       --trust-project-config         honour tool locations ([kicad] cli / python / pythonpath) from an auto-discovered project kopt.toml (by default only --config FILE, the user config ~/.config/kopt/config.toml and the environment may name programs)
       --json                         one JSON object on stdout instead of text
+      --layers <LAYERS>              copper layers the router may route on, comma separated (default [route] layers, else the derived routing layers)
+  -q, --quiet                        no progress on stderr
       --seed <SEED>                  
       --out <OUT>                    write the routed board here (never the input)
-  -q, --quiet                        no progress on stderr
       --in-place                     replace the input board (a backup is kept)
       --force                        write even when KiCad holds a lock on the target, and even when the gate fails
       --emit-edits <EMIT_EDITS>      also write the write-back edits JSON here

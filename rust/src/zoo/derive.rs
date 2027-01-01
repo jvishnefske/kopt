@@ -46,6 +46,9 @@ pub fn zone_cover(m: &Model) -> Vec<(String, f64)> {
 /// keeps its filled signal layers). Otherwise (older models, all-`signal` boards, `jumper` layers) the heuristic:
 /// a plane is an inner layer that carries zones over at least half the board and no tracks at all (a board
 /// stripped of every track then counts every inner layer over the threshold as a plane).
+///
+/// A layer flagged `no_route` (`[route] layers` allowlist, see `apply_route_layers`) never routes, whatever the
+/// rules above say.
 pub fn routing_layers(m: &Model) -> Vec<String> {
     let names = m.layer_names();
     let n = names.len();
@@ -55,7 +58,9 @@ pub fn routing_layers(m: &Model) -> Vec<String> {
     for (i, (l, c)) in cover.iter().enumerate() {
         let outer = i == 0 || i + 1 == n;
         let tracks = m.tracks.iter().any(|t| &t.layer == l);
+        let no_route = m.layers.iter().any(|x| &x.name == l && x.no_route);
         let route = match (typed, m.layer_type(l)) {
+            _ if no_route => false,
             _ if outer || tracks => true,
             (true, Some("power")) => false,
             (true, Some("signal" | "mixed")) => true,
@@ -66,6 +71,24 @@ pub fn routing_layers(m: &Model) -> Vec<String> {
         }
     }
     out
+}
+
+/// `[route] layers` / `kopt route --layers`: flag every copper layer of the extracted model JSON (`raw.json`) that
+/// is not in `allow` as `no_route`. Errors on a name that is not a copper layer of the board, or an empty list.
+pub fn apply_route_layers(raw: &mut serde_json::Value, allow: &[String]) -> anyhow::Result<()> {
+    anyhow::ensure!(!allow.is_empty(), "[route] layers / --layers: empty list (give the copper layers the router may use)");
+    let layers = raw.get_mut("layers").and_then(|l| l.as_array_mut()).ok_or_else(|| anyhow::anyhow!("model has no layers"))?;
+    let names: Vec<String> = layers.iter().filter_map(|l| l.get("name").and_then(|n| n.as_str()).map(String::from)).collect();
+    for a in allow {
+        anyhow::ensure!(names.contains(a), "[route] layers / --layers: {a:?} is not a copper layer of the board ({})", names.join(", "));
+    }
+    for l in layers.iter_mut() {
+        let name = l.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
+        if !allow.contains(&name) {
+            l["no_route"] = serde_json::Value::Bool(true);
+        }
+    }
+    Ok(())
 }
 
 /// The board's layer types carry information: some copper layer is typed `power` or `mixed` (KiCad's default is
@@ -207,6 +230,33 @@ mod fidelity_tests {
         assert_eq!(routing_layers(&m), vec!["F.Cu", "In1.Cu", "B.Cu"], "typed board: a filled signal layer still routes");
         assert_eq!(plane_layers(&m), vec!["In2.Cu"]);
         assert!(serde_json::to_string(&m.layers[2]).unwrap().contains("\"type\":\"power\""));
+    }
+
+    #[test]
+    fn route_layers_allowlist_beats_the_derivation() {
+        // a typed board whose inner power layer carries tracks: derived as a routing layer
+        let mut m = fixtures::ball_field();
+        m.layers = serde_json::from_value(serde_json::json!([{"id": 0, "name": "F.Cu"}, {"id": 1, "name": "In1.Cu", "type": "signal"},
+            {"id": 2, "name": "In2.Cu", "type": "power"}, {"id": 3, "name": "B.Cu"}])).unwrap();
+        m.tracks.extend(serde_json::from_value::<Vec<crate::model::Track>>(serde_json::json!([
+            {"net": "GND", "layer": "In2.Cu", "a": [0.0, 0.0], "b": [1.0, 0.0], "w": 0.2, "uuid": "p1"}])).unwrap());
+        assert_eq!(routing_layers(&m), vec!["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], "a power layer with tracks routes");
+        // the untouched model serialises as before (no `no_route` key): board hashes hold
+        assert!(!serde_json::to_string(&m.layers).unwrap().contains("no_route"));
+        let mut raw = serde_json::to_value(&m).unwrap();
+        apply_route_layers(&mut raw, &["F.Cu".into(), "In1.Cu".into(), "B.Cu".into()]).unwrap();
+        let m2: Model = serde_json::from_value(raw).unwrap();
+        assert_eq!(routing_layers(&m2), vec!["F.Cu", "In1.Cu", "B.Cu"]);
+        assert_eq!(plane_layers(&m2), vec!["In2.Cu"]);
+        // an outer layer can be excluded too
+        let mut raw = serde_json::to_value(&m).unwrap();
+        apply_route_layers(&mut raw, &["In1.Cu".into(), "B.Cu".into()]).unwrap();
+        let m3: Model = serde_json::from_value(raw).unwrap();
+        assert_eq!(routing_layers(&m3), vec!["In1.Cu", "B.Cu"]);
+        // unknown names and an empty list are errors
+        let mut raw = serde_json::to_value(&m).unwrap();
+        assert!(apply_route_layers(&mut raw, &["In9.Cu".into()]).is_err());
+        assert!(apply_route_layers(&mut raw, &[]).is_err());
     }
 
     #[test]

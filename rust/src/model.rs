@@ -27,6 +27,10 @@ pub struct Layer {
     /// layer is "signal", so "signal" alone says little; see `zoo::derive::routing_layers`.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// No new signal routing on this copper layer: set by `[route] layers` / `kopt route --layers` (never by the
+    /// extractor). False is not serialised, so models and board hashes without the option are unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_route: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
