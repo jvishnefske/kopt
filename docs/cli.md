@@ -269,6 +269,7 @@ Options:
       --model-out <MODEL_OUT>        also write the tuned board model JSON here (before the gate)
       --work <WORK>                  work directory (kept); default a temp dir removed on success
       --keep-work                    
+      --shorten                      two-way matching: first re-route alone every member more than its group's tolerance above the group's shortest member (or above max / target), kept when it gets shorter; then meander (default [tune] shorten)
   -h, --help                         Print help
   -V, --version                      Print version
 ```

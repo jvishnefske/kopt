@@ -2,6 +2,13 @@
 
 ## 0.2.0 (unreleased)
 
+### Two-way length matching
+
+- `kopt tune --shorten` (or `[tune] shorten = true`): before meandering, every member more than its group's
+  tolerance above the group's shortest member (or above `max` / `target`) is re-routed alone in its `[[bus]]`
+  topology and kept when it is legal, complete and shorter (`tune::shorten`). The report gives each attempt, every
+  member's length and each group's spread (skew) before and after, also as text. Off by default.
+
 ### Topology-aware bus routing (fly-by DDR)
 
 - `[[bus]]` entries (`name`, `nets`, `topology = "fly-by" | "point-to-point"`, `chain`, `stub`, `layers`) and
