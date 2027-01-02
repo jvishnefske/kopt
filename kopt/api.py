@@ -43,7 +43,7 @@ class InspectReq(BaseModel):
 
 
 # A footprint reference designator as the API takes it in bottom_allow (R1, U3, J_PWR1, TP2.1).
-REF_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.\-]*')
+REF_RE = re.compile(r'\w[\w.\-]*', re.ASCII)  # ASCII: \w is [A-Za-z0-9_] here, no Unicode letters
 
 
 def bottom_allow_rx(value):
@@ -322,7 +322,7 @@ def create_app(roots=None, jobs_dir=None, max_jobs=2):
     def inspect(req: InspectReq):
         return gw.inspect(req)
 
-    @app.post('/verify')
+    @app.post('/verify', responses={422: {'description': 'bottom_allow is not a |-separated list of footprint references'}})
     def verify(req: VerifyReq):
         return gw.verify(req)
 

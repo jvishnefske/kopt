@@ -238,7 +238,7 @@ def copper_geoms(model, clearance):
     return out
 
 
-def forbidden_geoms(model, parts, state, frame, margin, fixed_refs, clip=None, copper=None):
+def forbidden_geoms(model, parts, state, margin, fixed_refs, clip=None, copper=None):
     """{'F': [geoms], 'B': [geoms]}: courtyards of fixed_refs (THT on both sides), no-footprint keepouts and
     the area outside the outline inset by margin (copper-to-edge). clip: shapely box limiting the result."""
     board = outline_geom(model)

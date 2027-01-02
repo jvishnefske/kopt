@@ -388,7 +388,7 @@ def run(a, ctx):
     from .. import model as M, writer
     mdl = ctx.model()
     rules = ctx.rules(mdl)
-    sel = select_nets(mdl, a, ctx.cfg)
+    sel = select_nets(mdl, a)
     if not sel:
         raise SystemExit('kopt route: no nets selected')
     layers = [x for x in (a.layers or '').split(',') if x] or [L['name'] for L in mdl['layers']]

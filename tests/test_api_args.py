@@ -83,7 +83,8 @@ def test_confine_roots_and_siblings(gw, tmp_path):
 
 def test_bottom_allow_is_a_list_of_references():
     from kopt.api import bottom_allow_rx
-    assert bottom_allow_rx(None) is None and bottom_allow_rx('') is None
+    assert bottom_allow_rx(None) is None
+    assert bottom_allow_rx('') is None
     rx = re.compile(bottom_allow_rx('U1|J_PWR1|TP2.1'))
     assert all(rx.fullmatch(r) for r in ('U1', 'J_PWR1', 'TP2.1'))
     assert not any(rx.fullmatch(r) for r in ('U10', 'TP231', 'J', 'U1|J_PWR1'))

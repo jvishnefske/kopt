@@ -169,7 +169,7 @@ class Placer:
         nets, pin_list = prep.objective_nets(self.model0, self.parts, items, fr, self.state0, a.max_net_pads,
                                              a.zone_net_weight)
         fixed = [r for r in self.parts if r not in self.movable]
-        fg = prep.forbidden_geoms(self.model0, self.parts, self.state0, fr, self.margin, fixed, copper=self.copper)
+        fg = prep.forbidden_geoms(self.model0, self.parts, self.state0, self.margin, fixed, copper=self.copper)
         forb = {s: prep.rasterize(fg[s], fr['O'], g, fr['nx'], fr['ny']) for s in fg}
         bb = self.model0['outline_bbox']
         O = fr['O']
@@ -290,7 +290,7 @@ class Placer:
         O = fr['O']
         clip = shapely.box(*box)
         others = [r for r in self.parts if r not in refs]
-        fg = prep.forbidden_geoms(self.model0, self.parts, state, fr, self.margin, others, clip=clip, copper=self.copper)
+        fg = prep.forbidden_geoms(self.model0, self.parts, state, self.margin, others, clip=clip, copper=self.copper)
         forb = {s: prep.rasterize(fg[s], O, g, fr['nx'], fr['ny']) for s in fg}
         if rect:
             rb = (rect[0] - 0.025, rect[1] - 0.025, rect[2] + 0.025, rect[3] + 0.025)

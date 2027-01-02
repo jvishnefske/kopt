@@ -2,33 +2,43 @@
 that kopt.route.general, which kopt.route.cmd imports, does not import kopt.route.cmd back."""
 
 
-def select_nets(model, a, cfg=None):
-    """Nets chosen by --nets/--netclass/--skip-nets. Nets owning a copper zone are skipped unless
-    --include-zone-nets (zone fill connects them). Only nets with >= 2 pads."""
-    from ..config import rx, net_match
+def _pad_counts(model):
+    """Pads per net (pads with no net are not counted)."""
     pads = {}
     for f in model['footprints']:
         for p in f['pads']:
             if p['net']:
                 pads[p['net']] = pads.get(p['net'], 0) + 1
-    zn = {z['net'] for z in model['zones'] if z['net']}
+    return pads
+
+
+def _net_options(a):
+    """(nets regex, skip-nets regex, net classes) from --nets/--skip-nets/--netclass, None where unset."""
+    from ..config import rx
     r = rx(a.nets) if getattr(a, 'nets', None) else None
     sk = rx(a.skip_nets) if getattr(a, 'skip_nets', None) else None
     cls = set(a.netclass or []) if getattr(a, 'netclass', None) else None
-    out = []
-    for n, info in model['nets'].items():
-        if pads.get(n, 0) < 2:
-            continue
-        if r is not None and not net_match(r, n):
-            continue
-        if cls is not None and info['class'] not in cls:
-            continue
-        if sk is not None and net_match(sk, n):
-            continue
-        if n in zn and not getattr(a, 'include_zone_nets', False):
-            continue
-        out.append(n)
-    return sorted(out)
+    return r, sk, cls
+
+
+def _wanted(n, info, r, sk, cls):
+    """Whether net n (with its info) passes the --nets pattern r, the --netclass set cls and the --skip-nets sk."""
+    from ..config import net_match
+    if r is not None and not net_match(r, n):
+        return False
+    if cls is not None and info['class'] not in cls:
+        return False
+    return sk is None or not net_match(sk, n)
+
+
+def select_nets(model, a):
+    """Nets chosen by --nets/--netclass/--skip-nets. Nets owning a copper zone are skipped unless
+    --include-zone-nets (zone fill connects them). Only nets with >= 2 pads."""
+    pads = _pad_counts(model)
+    r, sk, cls = _net_options(a)
+    zn = set() if getattr(a, 'include_zone_nets', False) else {z['net'] for z in model['zones'] if z['net']}
+    return sorted(n for n, info in model['nets'].items()
+                  if pads.get(n, 0) >= 2 and n not in zn and _wanted(n, info, r, sk, cls))
 
 
 def rip_predicate(a, nets):
