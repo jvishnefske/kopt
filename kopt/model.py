@@ -13,6 +13,7 @@ import pcbnew
 from . import sexpr
 from .geom import snap
 from .rules import parse_dru
+from pathlib import Path
 
 MM = pcbnew.ToMM
 
@@ -54,7 +55,6 @@ def parse_stackup(pcb_text):
     for layer in sexpr.find_all(tree, 'layer'):
         name = layer[1]
         t = sexpr.find(layer, 'thickness')
-        typ = sexpr.find(layer, 'type')
         th = float(t[1]) if t else 0.0
         if name.endswith('.Cu'):
             out[name] = {'z': round(z, 6), 'thickness': th}
@@ -68,7 +68,7 @@ def _canon(b, lid):
 
 def extract(board_path, board=None):
     b = board or pcbnew.LoadBoard(board_path)
-    text = open(board_path, encoding='utf-8').read()
+    text = Path(board_path).read_text(encoding='utf-8')
     ds = b.GetDesignSettings()
     cu = copper_layers(b)
     cu_ids = [l for l, _, _ in cu]
@@ -106,7 +106,7 @@ def extract(board_path, board=None):
         nets[name] = {'code': n.GetNetCode(), 'class': n.GetNetClassName() or 'Default'}
 
     dru_path = os.path.splitext(board_path)[0] + '.kicad_dru'
-    dru_text = open(dru_path).read() if os.path.exists(dru_path) else ''
+    dru_text = Path(dru_path).read_text() if os.path.exists(dru_path) else ''
 
     rules = {'copper_edge': MM(ds.m_CopperEdgeClearance), 'hole_clearance': MM(ds.m_HoleClearance),
              'hole_to_hole': MM(ds.m_HoleToHoleMin), 'min_clearance': MM(ds.m_MinClearance),
@@ -136,12 +136,12 @@ def extract(board_path, board=None):
                 if p.GetShape(p.GetLayerSet().CuStack()[0] if p.GetLayerSet().CuStack() else pcbnew.F_Cu) == pcbnew.PAD_SHAPE_CUSTOM:
                     feat['custom_pads'] += 1
             except Exception:
-                pass
+                pass  # a pad this pcbnew cannot report a shape for is not counted
             try:
                 if p.Padstack().Mode() != pcbnew.PADSTACK.MODE_NORMAL:
                     feat['padstack_modes'] += 1
             except Exception:
-                pass
+                pass  # this pcbnew has no padstack modes: nothing to count
         cy = f.GetCourtyard(pcbnew.B_CrtYd if flipped else pcbnew.F_CrtYd)
         court = _poly_set(cy) if cy.OutlineCount() else []
         fb = f.GetBoundingBox(False)
@@ -317,7 +317,7 @@ def _via_d(t, cu_ids):
         try:
             ws.append(MM(t.GetWidth(l)))
         except Exception:
-            pass
+            pass  # no width on this layer: the track has none there
     return max(ws) if ws else MM(t.GetWidth(pcbnew.F_Cu))
 
 
@@ -451,7 +451,7 @@ def _local_clearance(p, f):
         try:
             vals.append(_opt_mm(get()))
         except Exception:
-            pass
+            pass  # no local clearance set: the rule's clearance applies
     vals = [v for v in vals if v]
     return max(vals) if vals else None
 

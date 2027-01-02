@@ -44,7 +44,7 @@ def main():
     ap.add_argument('--board-cand', required=True)
     ap.add_argument('--work')
     a = ap.parse_args()
-    import ab_test
+    from ab_stats import compare
     abp = Path(checked_path(a.ab))
     boards = {'base': checked_path(a.board_base), 'cand': checked_path(a.board_cand)}
     res = json.loads(abp.read_text())
@@ -61,7 +61,7 @@ def main():
         print(r['arm'], r['seed'], 'router', r.get('unrouted'), 'kicad', r['kicad_unrouted'], flush=True)
     base = [r for r in res['runs'] if r['arm'] == 'base']
     cand = [r for r in res['runs'] if r['arm'] == 'cand']
-    st = ab_test.compare(base, cand, 'kicad_unrouted')
+    st = compare(base, cand, 'kicad_unrouted')
     res['stats'] = [s for s in res['stats'] if s['metric'] != 'kicad_unrouted'] + [st]
     res['boards'] = boards
     abp.write_text(json.dumps(res, indent=1))

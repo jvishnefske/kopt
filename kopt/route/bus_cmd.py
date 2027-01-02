@@ -15,8 +15,9 @@ import pcbnew
 from .. import metrics as MET
 from .. import model as M
 from .. import writer
-from ..obstacles import check_new_copper, Item
+from ..obstacles import check_new_copper
 from . import bus_lattice as BL
+from pathlib import Path
 
 
 def _short(n):
@@ -52,7 +53,6 @@ class Scorer:
         _, per = unrouted(base_board, set(self.nets))
         self.u0 = {n: per.get(n, 0) for n in self.nets}
         ns = set(self.nets)
-        ends = set(lat['ends'])
         self.base = {'layers': base_model['layers'], 'nets': {n: base_model['nets'][n] for n in ns},
                      'footprints': [{'ref': f['ref'], 'pads': [p for p in f['pads'] if p['net'] in ns]}
                                     for f in base_model['footprints'] if any(p['net'] in ns for p in f['pads'])],
@@ -198,8 +198,8 @@ def run(a, ctx):
     R.log('lattice', nets=len(lat['nets']), kept_nets=len(keep_nets), ripped=nrip, NX=lat['NX'], rows=len(lat['rows']),
           tables=lat['tables'])
     forbid_p = os.path.join(work, 'forbid.json')
-    forbid = json.load(open(forbid_p)) if (a.resume and os.path.exists(forbid_p)) else []
-    json.dump(forbid, open(forbid_p, 'w'))
+    forbid = json.loads(Path(forbid_p).read_text()) if (a.resume and os.path.exists(forbid_p)) else []
+    Path(forbid_p).write_text(json.dumps(forbid))
     seed_sol = None
     if a.resume:
         rec = R.load_resume()
@@ -253,7 +253,7 @@ def run(a, ctx):
                 for t, k in ks:
                     forbid.append({'net': n, 'table': t, 'key': k})
                 state['rejected'][n] += 1
-            json.dump(forbid, open(forbid_p + '.tmp', 'w')); os.replace(forbid_p + '.tmp', forbid_p)
+            Path(forbid_p + '.tmp').write_text(json.dumps(forbid)); os.replace(forbid_p + '.tmp', forbid_p)
             R.log('realize', error='exact check failed; fed back as forbidden lattice entries',
                   nets=[_short(n) for n in bad], fixed_keys=sum(len(v) for v in fb.values()),
                   why=[(_short(n), str(v[:2])) for n, v in list(bad.items())[:3]])

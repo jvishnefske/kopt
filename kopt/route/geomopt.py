@@ -15,6 +15,7 @@ Fields stay as routed (their nodes are rigid chains from the terminals). Lexicog
   1. minimise the max path length per length group      2. then minimise total lateral travel
 """
 import math
+from pathlib import Path
 
 SQ2 = math.sqrt(2)
 
@@ -123,7 +124,7 @@ def to_segs(lat, sol, xs):
 def solve_lp(L, job, em):
     import json
     from ortools.linear_solver import pywraplp
-    G = json.load(open(job['geom_in']))
+    G = json.loads(Path(job['geom_in']).read_text())
     sol, bnd, groups = G['nets'], G['bounds'], G['groups']
     rows, rA, rB, bs = L['rows'], L['rA'], L['rB'], L['band_steps']
     st = L['frame']['step']
@@ -141,8 +142,6 @@ def solve_lp(L, job, em):
                 X[n, j] = s.NumVar(-1e4, 1e4, '')
             else:
                 X[n, j] = float(x[q])
-    def val(v):
-        return v if isinstance(v, float) else None
     lat_terms, length = [], {}
     for n, p in sol.items():
         x = p['x']
@@ -249,7 +248,6 @@ def solve_lp(L, job, em):
         return {'status': 'INFEASIBLE'}
     xs = {n: [(X[n, j] if isinstance(X[n, j], float) else X[n, j].solution_value())
               for j in range(p['j1'], p['j2'] + 1)] for n, p in sol.items()}
-    lat_after = sum(t.solution_value() if hasattr(t, 'solution_value') else 0 for t in [])
     return {'status': 'OPTIMAL', 'solution': xs, 'group_max': {g: round(v, 4) for g, v in tv.items()},
             'lateral_before': lat_before, 'lateral_after': round(sum(
                 abs(xs[n][q + 1] - xs[n][q]) for n, p in sol.items() for q in range(len(xs[n]) - 1)

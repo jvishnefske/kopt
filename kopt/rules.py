@@ -234,23 +234,20 @@ def lattice_tables(step_u, step_v, w_a, w_b, clr, via_d, via_drill, hole_clr, h2
     while changed:
         changed = False
         for k in range(-max_k, max_k):
-            for side in (1,):
-                for D in (-1, 0, 1):
-                    ka, kb = k, k + 1
-                    Ta, Tb = vt.get(abs(ka), 0), vt.get(abs(kb), 0)
-                    for xa in range(Ta, Ta + 4):
-                        xb = xa + D
-                        if xb < Tb or xb < 0:
-                            continue
-                        from .geom import pseg
-                        d = pseg((0, 0), (xa * step_u, ka * step_v), (xb * step_u, kb * step_v))
-                        if d < R_vt - eps:
-                            # push the closer endpoint out
-                            tgt = abs(ka) if abs(ka) <= abs(kb) else abs(kb)
-                            vt[tgt] = vt.get(tgt, 0) + 1
-                            changed = True
-                            break
-                    if changed:
+            for D in (-1, 0, 1):
+                ka, kb = k, k + 1
+                Ta, Tb = vt.get(abs(ka), 0), vt.get(abs(kb), 0)
+                for xa in range(Ta, Ta + 4):
+                    xb = xa + D
+                    if xb < Tb or xb < 0:
+                        continue
+                    from .geom import pseg
+                    d = pseg((0, 0), (xa * step_u, ka * step_v), (xb * step_u, kb * step_v))
+                    if d < R_vt - eps:
+                        # push the closer endpoint out
+                        tgt = abs(ka) if abs(ka) <= abs(kb) else abs(kb)
+                        vt[tgt] = vt.get(tgt, 0) + 1
+                        changed = True
                         break
                 if changed:
                     break

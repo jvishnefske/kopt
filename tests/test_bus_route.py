@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from conftest import needs_board, needs_worker
+from pathlib import Path
 
 pytestmark = [needs_board, needs_worker]
 
@@ -27,7 +28,7 @@ def test_route_synthetic_bus(tmp_path):
     r = kopt('route', pro, '--bus', 'b', '--rip', 'existing', '--work', w, '--time-limit', '120', '--tick', '15',
              '--progress', '5', '--threads', '4', '--tune', '--diagnose', '--json-report', str(tmp_path / 'rep.json'))
     assert r.returncode == 0, r.stdout[-3000:]
-    rep = json.load(open(tmp_path / 'rep.json'))
+    rep = json.loads(Path(tmp_path / 'rep.json').read_text())
     best = rep['best']
     assert best['unrouted'] == 0 and best['routed'] == 11
     v = rep['verify']
@@ -35,10 +36,10 @@ def test_route_synthetic_bus(tmp_path):
     assert v['metrics']['unrouted'] == 0
     assert v['metrics']['skew'] <= 0.1 + 1e-6          # tuned to the group tolerance
     # progress streamed: heartbeat/solver lines never more than --progress (+slack) apart while solving
-    ts = [json.loads(l)['t'] for l in open(os.path.join(w, 'progress.jsonl'))]
+    ts = [json.loads(l)['t'] for l in Path(os.path.join(w, 'progress.jsonl')).read_text().splitlines(keepends=True)]
     assert max(b - a for a, b in zip(ts, ts[1:])) <= 5 + 3
     # checkpoint never got worse after re-score
-    assert not any(json.loads(l)['event'] == 'regression' for l in open(os.path.join(w, 'progress.jsonl')))
+    assert not any(json.loads(l)['event'] == 'regression' for l in Path(os.path.join(w, 'progress.jsonl')).read_text().splitlines(keepends=True))
     # input untouched (no --out / --in-place)
     import pcbnew
     b = pcbnew.LoadBoard(pcb)
@@ -58,8 +59,8 @@ def test_golden_bus(tmp_path):
              '--time-limit', budget, '--tick', '60', '--progress', '30', '--threads', '8',
              '--json-report', str(tmp_path / 'rep.json'))
     assert r.returncode == 0, r.stdout[-3000:]
-    rep = json.load(open(tmp_path / 'rep.json'))
+    rep = json.loads(Path(tmp_path / 'rep.json').read_text())
     assert rep['best']['routed'] >= int(os.environ.get('KOPT_GOLDEN_MIN_ROUTED', '41'))
     assert rep['verify']['drc']['errors_counted'] == 0
-    ts = [json.loads(l)['t'] for l in open(os.path.join(w, 'progress.jsonl'))]
+    ts = [json.loads(l)['t'] for l in Path(os.path.join(w, 'progress.jsonl')).read_text().splitlines(keepends=True)]
     assert max(b - a for a, b in zip(ts, ts[1:])) <= 60

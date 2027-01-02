@@ -9,5 +9,5 @@ try:
 except ValueError as e:
     raise SystemExit(f'kicad_unrouted: {e}')
 total, per = C.unrouted(b, None, fill=True)
-json.dump(per, open(checked_path(sys.argv[2]), 'w'))
+Path(checked_path(sys.argv[2])).write_text(json.dumps(per))
 print(sys.argv[1].split('/')[-1], 'kicad unrouted total', total, 'nets', len(per))

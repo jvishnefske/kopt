@@ -1,6 +1,5 @@
 """Board edits (board env, pcbnew): rip-up, add tracks/vias, move/flip footprints, rectangular outline.
 Port of tools/bus/build_lat.py + topo/realize.py writers, with no net-name or ref knowledge."""
-import math
 
 import pcbnew
 

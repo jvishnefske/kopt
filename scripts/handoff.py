@@ -75,9 +75,9 @@ def main():
     d1, s1, sev1 = drc(cli, res)
     new = s1 - s0
     new_err = sum(c for k, c in new.items() if k[0] == 'error')
-    p = subprocess.run([sys.executable, '-c', 'import sys, pcbnew; b = pcbnew.LoadBoard(sys.argv[1]); '
-                        'assert b is not None; b.BuildConnectivity(); print(len(list(b.GetTracks())))', str(res)],
-                       capture_output=True, text=True)
+    probe = ('import sys, pcbnew; b = pcbnew.LoadBoard(sys.argv[1]); '
+             'assert b is not None; b.BuildConnectivity(); print(len(list(b.GetTracks())))')
+    p = subprocess.run([sys.executable, '-c', probe, str(res)], capture_output=True, text=True)
     load_ok = p.returncode == 0
     rep = {'applied': applied, 'unrouted_before': u0, 'unrouted_after': u1,
            'drc_before': dict(sev0), 'drc_after': dict(sev1),

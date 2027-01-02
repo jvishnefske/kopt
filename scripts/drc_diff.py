@@ -15,7 +15,7 @@ from kopt.safe_paths import checked_path  # noqa: E402
 
 
 def sigs(path):
-    d = json.load(open(path))
+    d = json.loads(Path(path).read_text())
     c = collections.Counter()
     sev = collections.Counter()
     for v in d['violations']:

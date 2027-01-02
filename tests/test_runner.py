@@ -1,36 +1,35 @@
 """Runner: checkpoint guard rollback, monotone acceptance, no-worse, stall, heartbeat streaming from a worker."""
 import json
-import os
 import time
 
-import pytest
 
 from kopt.runner import Runner
 from conftest import needs_worker
+from pathlib import Path
 
 
 def _mat(text):
     def f(path):
-        open(path, 'w').write(text)
+        Path(path).write_text(text)
     return f
 
 
 def test_monotone_and_guard_rollback(tmp_path):
     # rescore reads the number written into the "board"; inject a candidate whose re-score is worse
     def rescore(p):
-        return {'unrouted': int(open(p).read().split()[0])}
+        return {'unrouted': int(Path(p).read_text().split()[0])}
     r = Runner(tmp_path, order='unrouted', time_limit=10, quiet=True, rescore=rescore)
     assert r.offer({'unrouted': 5}, materialize=_mat('5')) == 'improved'
     assert r.offer({'unrouted': 7}, materialize=_mat('7')) is None       # worse: rejected, not written
-    assert open(tmp_path / 'best.kicad_pcb').read() == '5'
+    assert Path(tmp_path / 'best.kicad_pcb').read_text() == '5'
     # in-search key says 3 but the written artifact re-scores 9 -> regression, roll back to '5'
     assert r.offer({'unrouted': 3}, materialize=_mat('9')) == 'improved'
-    assert open(tmp_path / 'best.kicad_pcb').read() == '5'
+    assert Path(tmp_path / 'best.kicad_pcb').read_text() == '5'
     assert r.regressions == 1
-    rec = json.load(open(tmp_path / 'best.json'))
+    rec = json.loads(Path(tmp_path / 'best.json').read_text())
     assert rec['metrics']['unrouted'] == 5
     r.close()
-    lines = [json.loads(l) for l in open(tmp_path / 'progress.jsonl')]
+    lines = [json.loads(l) for l in Path(tmp_path / 'progress.jsonl').read_text().splitlines(keepends=True)]
     assert any(l['event'] == 'regression' for l in lines)
 
 
@@ -73,11 +72,10 @@ def test_slice_never_exceeds_tick(tmp_path):
 def test_worker_heartbeat_streams(tmp_path):
     """A silent 7 s 'solver' must still produce heartbeats <= progress apart, read from progress.jsonl."""
     r = Runner(tmp_path, time_limit=60, tick=10, progress=1.0, quiet=True)
-    t0 = time.time()
     res = r.run_worker({'kind': 'sleep', 'seconds': 4, 'progress': 1.0})
     r.close()
     assert res['status'] == 'OK'
-    ts = [json.loads(l)['t'] for l in open(tmp_path / 'progress.jsonl')]
+    ts = [json.loads(l)['t'] for l in Path(tmp_path / 'progress.jsonl').read_text().splitlines(keepends=True)]
     gaps = [b - a for a, b in zip(ts, ts[1:])]
     assert len(ts) >= 3 and max(gaps) <= 1.6, gaps
 

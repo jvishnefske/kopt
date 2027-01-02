@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOARDS = os.path.join(HERE, 'boards')
@@ -39,7 +40,7 @@ def main():
     ap.add_argument('--update', action='store_true')
     ap.add_argument('--boards')
     a = ap.parse_args()
-    base = json.load(open(BASELINE))
+    base = json.loads(Path(BASELINE).read_text())
     names = a.boards.split(',') if a.boards else sorted(base['boards'])
     work = a.work or tempfile.mkdtemp(prefix='kopt-golden-')
     fails, results = [], {}
@@ -48,7 +49,7 @@ def main():
         d = os.path.join(work, n)
         shutil.rmtree(d, ignore_errors=True)
         pcb = stage(n, os.path.join(d, 'in'))
-        before = hashlib.sha256(open(pcb, 'rb').read()).hexdigest()
+        before = hashlib.sha256(Path(pcb).read_bytes()).hexdigest()
         out = os.path.join(d, 'routed.kicad_pcb')
         cmd = [a.kopt, 'route', pcb, '--preset', base['preset'], '--budget', base['budget'], '--seed', '0',
                '--out', out, '--work', os.path.join(d, 'work'), '--json']
@@ -77,7 +78,7 @@ def main():
             fails.append(f'{n}: {got["drc_new"]} new DRC errors')
         if got['unrouted_after'] > spec['unrouted_after']:
             fails.append(f'{n}: KiCad unrouted {got["unrouted_after"]} > baseline {spec["unrouted_after"]}')
-        if hashlib.sha256(open(pcb, 'rb').read()).hexdigest() != before:
+        if hashlib.sha256(Path(pcb).read_bytes()).hexdigest() != before:
             fails.append(f'{n}: the input board changed')
         if not os.path.exists(out):
             fails.append(f'{n}: no output board')

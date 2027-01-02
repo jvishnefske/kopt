@@ -152,7 +152,7 @@ def main():
     allow = _Allow
     bottom, rows = [], 0
     if pos.exists():
-        for r in csv.DictReader(open(pos)):
+        for r in csv.DictReader(Path(pos).read_text().splitlines(keepends=True)):
             rows += 1
             if r.get('Side', '').lower().startswith('bot'):
                 bottom.append(r['Ref'])

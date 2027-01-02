@@ -12,7 +12,6 @@ costs one board, not the run. Called by corpus/fetch.py.
 """
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
@@ -26,6 +25,7 @@ import pcbnew  # noqa: E402
 
 from kopt import connectivity, model as M, writer  # noqa: E402
 from kopt.project import load_board  # noqa: E402
+from pathlib import Path
 
 MM = pcbnew.ToMM
 
@@ -38,7 +38,7 @@ def _sidecars(src_pcb):
 def _save(b, path):
     """SaveBoard without letting pcbnew rewrite the project file next to it."""
     pro = os.path.splitext(path)[0] + '.kicad_pro'
-    keep = open(pro, 'rb').read() if os.path.exists(pro) else None
+    keep = Path(pro).read_bytes() if os.path.exists(pro) else None
     tmp = path + '.tmp.kicad_pcb'
     pcbnew.SaveBoard(tmp, b, True)
     os.replace(tmp, path)
@@ -47,13 +47,14 @@ def _save(b, path):
         if os.path.exists(base + ext):
             os.remove(base + ext)
     if keep is not None:
-        open(pro, 'wb').write(keep)
+        Path(pro).write_bytes(keep)
 
 
 def convert(src, outdir, name):
     os.makedirs(outdir, exist_ok=True)
     dst = os.path.join(outdir, name + '.kicad_pcb')
-    head = open(src, encoding='utf-8', errors='replace').read(4000)
+    with open(src, encoding='utf-8', errors='replace') as f:
+        head = f.read(4000)
     m = re.search(r'\(kicad_pcb\s*\(version\s+(\d+)\)\s*(?:\(generator\s+"?([^)"]+)"?\))?', head)
     src_version = m.group(1) if m else None
     shutil.copy(src, dst)
@@ -83,7 +84,7 @@ def convert(src, outdir, name):
            'had_project': '.kicad_pro' in side, 'had_dru': '.kicad_dru' in side, 'saved': bool(ok),
            'kicad': pcbnew.Version(), 'seconds': round(time.time() - t0, 1),
            'project_written': os.path.exists(os.path.join(outdir, name + '.kicad_pro'))}
-    json.dump(rep, open(os.path.join(outdir, 'convert.json'), 'w'), indent=1)
+    Path(os.path.join(outdir, 'convert.json')).write_text(json.dumps(rep, indent=1))
     print(json.dumps(rep))
 
 
@@ -133,7 +134,7 @@ def board_features(b):
             if fp.IsNetTie():
                 f['net_tie_footprints'] += 1
         except Exception:
-            pass
+            pass  # this pcbnew has no net ties: nothing to count
         f['footprint_rule_areas'] += sum(1 for z in fp.Zones() if z.GetIsRuleArea())
         for p in fp.Pads():
             try:
@@ -155,7 +156,7 @@ def board_features(b):
                 if p.Padstack().Mode() != pcbnew.PADSTACK.MODE_NORMAL:
                     f['padstack_modes'] += 1
             except Exception:
-                pass
+                pass  # this pcbnew has no padstack modes: nothing to count
     for z in b.Zones():
         if z.GetIsRuleArea():
             f['rule_areas'] += 1
@@ -164,12 +165,12 @@ def board_features(b):
             if z.IsTeardropArea():
                 f['teardrop_zones'] += 1
         except Exception:
-            pass
+            pass  # this pcbnew has no teardrop zones: nothing to count
         try:
             if z.GetFillMode() == pcbnew.ZONE_FILL_MODE_HATCH_PATTERN:
                 f['hatched_zones'] += 1
         except Exception:
-            pass
+            pass  # this pcbnew has no hatched fill: nothing to count
         o = z.Outline()
         if o.OutlineCount():
             pts = [o.Outline(0).CPoint(k) for k in range(o.Outline(0).PointCount())]
@@ -246,8 +247,8 @@ def state(conv, outdir, st, seed=0):
            'ripped_nets': len(ripped_nets), 'teardrops_removed': teardrops, 'routing': routing_metrics(b), 'features': board_features(b),
            'zones': sum(1 for z in b.Zones() if not z.GetIsRuleArea()),
            'model_bytes': os.path.getsize(mpath), 'seconds': round(time.time() - t0, 1)}
-    json.dump(rep, open(os.path.join(outdir, 'state.json'), 'w'), indent=1)
-    json.dump(per, open(os.path.join(outdir, 'unrouted.json'), 'w'))
+    Path(os.path.join(outdir, 'state.json')).write_text(json.dumps(rep, indent=1))
+    Path(os.path.join(outdir, 'unrouted.json')).write_text(json.dumps(per))
     print(json.dumps({k: v for k, v in rep.items() if k != 'features'}))
 
 
@@ -265,13 +266,13 @@ def reextract(sd):
     mpath = os.path.join(sd, name + '.model.json')
     M.save(m, mpath)
     sp = os.path.join(sd, 'state.json')
-    rep = json.load(open(sp)) if os.path.exists(sp) else {'name': name}
+    rep = json.loads(Path(sp).read_text()) if os.path.exists(sp) else {'name': name}
     rep['model_features'] = m.get('features', {})
     rep['layer_types'] = {L['name']: L.get('type') for L in m['layers']}
     rep['model_bytes'] = os.path.getsize(mpath)
     rep['extract_seconds'] = round(time.time() - t0, 1)
     tmp = sp + '.tmp'
-    json.dump(rep, open(tmp, 'w'), indent=1)
+    Path(tmp).write_text(json.dumps(rep, indent=1))
     os.replace(tmp, sp)
     print(json.dumps({'name': name, 'dir': sd, 'features': rep['model_features'], 'seconds': rep['extract_seconds']}))
 

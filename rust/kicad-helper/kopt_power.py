@@ -15,6 +15,7 @@ NETS.json: ["net name", ...]. Output (mm):
 Port of imx6-openrex-kicad-port minimal/tests/tools/power_copper_dump.py (same output, so the analyses agree).
 """
 import json
+from pathlib import Path
 
 MM = 1e-6
 ERR = 5000  # 5 um arc approximation
@@ -40,7 +41,7 @@ def op_power_dump(a):
     from kopt.project import load_board
     src, nets_json, out = a
     b = load_board(src)
-    want = set(json.load(open(nets_json)))
+    want = set(json.loads(Path(nets_json).read_text()))
     cu = list(b.GetEnabledLayers().CuStack())
     names = {l: b.GetLayerName(l) for l in cu}
     acc = {n: {l: pcbnew.SHAPE_POLY_SET() for l in cu} for n in want}

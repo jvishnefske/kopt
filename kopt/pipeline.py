@@ -31,6 +31,7 @@ import time
 import tomllib
 
 from . import rank
+from pathlib import Path
 
 
 def add_args(p):
@@ -63,14 +64,15 @@ def _child(cmd, project, work, out, budget, seed, extra, a, cfg_path, group=None
     if getattr(a, 'no_telemetry', False):
         argv.append('--no-telemetry')
     rc = subprocess.call(argv, env=env)  # streams the child's progress straight to the terminal
-    rep = json.load(open(report)) if os.path.exists(report) else {}
+    rep = json.loads(Path(report).read_text()) if os.path.exists(report) else {}
     return rc, rep
 
 
 def run(a):
-    from .cli import Ctx
+    from .ctx import Ctx
     ctx = Ctx(a, 'run')
-    plan = tomllib.load(open(a.plan, 'rb'))
+    with open(a.plan, 'rb') as f:
+        plan = tomllib.load(f)
     steps = plan.get('step', [])
     if not steps:
         raise SystemExit('plan has no [[step]]')
@@ -114,7 +116,7 @@ def run(a):
                     print(f'[run] {label}: step {i} {cmd} exited {rc}', file=sys.stderr)
         final = rep.get('metrics')
         if final is None:                      # no verify step: score the last output now
-            from .cli import board_metrics
+            from .ctx import board_metrics
             pcb = next((os.path.join(cur, f) for f in os.listdir(cur) if f.endswith('.kicad_pcb')), None)
             final = board_metrics(pcb, ctx.cfg) if pcb else {}
         results.append({'label': label, 'variant': v['name'], 'seed': seed, 'project': cur, 'metrics': final,

@@ -2,6 +2,8 @@
 reached through argparse abbreviations, path and @file values are confined in both the `--flag value` and the
 `--flag=value` form, and kopt.cli parsers refuse abbreviations."""
 import argparse
+import os
+import re
 
 import pytest
 
@@ -64,3 +66,29 @@ def test_cli_parsers_refuse_abbreviations():
     finally:
         argparse.ArgumentParser.__init__ = orig
     assert seen and not any(seen), 'every kopt.cli parser must set allow_abbrev=False'
+
+
+def test_confine_roots_and_siblings(gw, tmp_path):
+    g, root = gw
+    real = os.path.realpath(root)
+    assert g.confine(str(root)) == real
+    assert g.confine(str(root / 'nets.txt')) == os.path.join(real, 'nets.txt')
+    sibling = tmp_path / 'root-old'
+    sibling.mkdir()
+    for bad in (str(sibling), str(sibling / 'x'), str(root / '..' / 'root-old'), '/etc/passwd'):
+        with pytest.raises(HTTPException) as e:
+            g.confine(bad)
+        assert e.value.status_code == 403, bad
+
+
+def test_bottom_allow_is_a_list_of_references():
+    from kopt.api import bottom_allow_rx
+    assert bottom_allow_rx(None) is None and bottom_allow_rx('') is None
+    rx = re.compile(bottom_allow_rx('U1|J_PWR1|TP2.1'))
+    assert all(rx.fullmatch(r) for r in ('U1', 'J_PWR1', 'TP2.1'))
+    assert not any(rx.fullmatch(r) for r in ('U10', 'TP231', 'J', 'U1|J_PWR1'))
+    # neither a pattern of the client's own nor an @file reaches the server's regex engine or file system
+    for bad in ('U.*', '(a+)+$', '@/etc/passwd', 'U1||U2', 'U1 ', '-x'):
+        with pytest.raises(HTTPException) as e:
+            bottom_allow_rx(bad)
+        assert e.value.status_code == 422, bad

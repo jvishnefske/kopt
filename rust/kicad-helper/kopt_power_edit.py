@@ -16,6 +16,7 @@ import json
 import math
 import re
 import uuid as uuidlib
+from pathlib import Path
 
 MM = 1e6
 
@@ -111,7 +112,7 @@ def op_power_widen(a):
     "cl": 0.1, "hcl": 0.2, "ecl": 0.3, "step": 0.01, "split_min_current": 0.1}"""
     import pcbnew
     src, job, out = a
-    J = json.load(open(job))
+    J = json.loads(Path(job).read_text())
     b = _load(src)
     FM = lambda v: int(round(v * MM))  # noqa: E731
     T = J['targets']
@@ -315,7 +316,7 @@ def op_power_strips(a):
     "carve": [names of the zones the strips may overlap (not avoided)], "prefix": "KOPT_STRIP"}"""
     import pcbnew
     src, job, out = a
-    J = json.load(open(job))
+    J = json.loads(Path(job).read_text())
     want = J['want']
     CAPO, CAPI, PRIO0, GAP = J.get('cap_outer', 3.4), J.get('cap_inner', 1.2), int(J.get('prio0', 40)), J.get('gap', 0.2)
     carve = set(J.get('carve') or [])
@@ -345,7 +346,7 @@ def op_power_strips(a):
     cl = collections.defaultdict(list)
     for i in range(len(segs)):
         cl[f(i)].append(segs[i])
-    t = open(src).read()
+    t = Path(src).read_text()
     blocks = text_blocks(t)
 
     def lname(s):
@@ -532,7 +533,7 @@ def op_power_pour(a):
     import pcbnew
     src, spec, out = a[:3]
     flags = a[3:]
-    S = json.load(open(spec))
+    S = json.loads(Path(spec).read_text())
     rep = {'deleted': 0, 'deleted_mm': 0.0, 'problems': [], 'via_fields': [], 'zones': [], 'vias': 0, 'tracks': 0, 'notches': []}
     cur = src
     # 1. deletions: collect, then delete by text (no pcbnew Remove; E48 / E71)
@@ -550,7 +551,7 @@ def op_power_pour(a):
             if t.m_Uuid.AsString() in rm and t.GetClass() != 'PCB_VIA':
                 rep['deleted_mm'] += t.GetLength() / MM
         del b
-        txt, gone, miss = text_delete(open(src).read(), rm)
+        txt, gone, miss = text_delete(Path(src).read_text(), rm)
         rep['deleted'] = len(gone)
         rep['deleted_missing'] = miss
         _write(out, txt)
@@ -558,7 +559,7 @@ def op_power_pour(a):
     rest = any(S.get(k) for k in ('vias', 'via_fields', 'tracks', 'zones'))
     if not rest and '--unfill' not in flags:
         if cur != out:
-            _write(out, open(cur).read())
+            _write(out, Path(cur).read_text())
         return rep
     b = _load(cur)
     if '--unfill' in flags:  # E71: stale fills of other nets re-net new free vias on Save
@@ -701,10 +702,7 @@ def op_power_analyze(a):
     fills are kicad-cli's (kopt refills first). Per net: fill islands and the narrowest cut (neck) along the line."""
     src, clj, out = a
     b = _load(src)
-    CLS = json.load(open(clj))
-
-    def pts(chain):
-        return [(chain.CPoint(k).x / MM, chain.CPoint(k).y / MM) for k in range(chain.PointCount())]
+    CLS = json.loads(Path(clj).read_text())
 
     def dT(w, I, t=0.0175, k=0.024):
         A = (w / 0.0254) * (t / 0.0254)
@@ -753,7 +751,7 @@ def op_power_analyze(a):
         res[net] = {'layer': c['layer'], 'islands': isl, 'neck': neck, 'dT_neck': round(dT(neck[2], I, t, k), 1) if neck and neck[2] > 0 else None,
                     'w_req_10C': round(wmin(I, 10, t, k), 2), 'median_w': sorted(p[2] for p in prof)[len(prof) // 2] if prof else None,
                     'profile': prof[::8]}
-    json.dump(res, open(out, 'w'))
+    Path(out).write_text(json.dumps(res))
     return res
 
 

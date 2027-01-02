@@ -10,7 +10,6 @@ import math
 import re
 
 import shapely
-from shapely import STRtree
 
 from ..geom import rot_pt, snap
 from ..config import rx, net_match
@@ -242,7 +241,6 @@ def copper_geoms(model, clearance):
 def forbidden_geoms(model, parts, state, frame, margin, fixed_refs, clip=None, copper=None):
     """{'F': [geoms], 'B': [geoms]}: courtyards of fixed_refs (THT on both sides), no-footprint keepouts and
     the area outside the outline inset by margin (copper-to-edge). clip: shapely box limiting the result."""
-    O, g, nx, ny = frame['O'], frame['g'], frame['nx'], frame['ny']
     board = outline_geom(model)
     # only the non-rectangular part of the outline: the bbox margin is a containment constraint in the model,
     # and edge parts may overhang the bbox

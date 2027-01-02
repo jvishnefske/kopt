@@ -18,7 +18,6 @@ import re
 
 import pcbnew
 
-from .geom import rot_pt
 
 MM = pcbnew.ToMM
 DEFAULT_TOL = (-0.6, 0.3)

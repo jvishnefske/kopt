@@ -243,7 +243,7 @@ mod tests {
         let b = Board::new(raw.clone());
         // unchanged board: nothing to do although the canonical form merged tracks
         let (ed, td) = writeback(&raw, b.model());
-        assert!(ed.rip_uuids.is_empty() && ed.routes.is_empty() && ed.moves.is_empty() && td.is_empty(), "{:?}", ed.rip_uuids);
+        assert!(ed.rip_uuids.is_empty() && ed.routes.is_empty() && ed.moves.is_empty() && td.is_empty(), "an unchanged board needs no edits");
         // rip SIG1, add a via and a track of FAST_A
         let mut e = Edits { rip_nets: vec!["SIG1".into()], rip_mode: "existing".into(), ..Default::default() };
         e.routes.insert("FAST_A".into(), NetRoute { segs: vec![Seg { layer: "B.Cu".into(), a: (20.825, 10.0), b: (20.825, 14.0), w: 0.2 }], vias: vec![NewVia { xy: (20.825, 10.0), d: 0.6, drill: 0.3, layers: None }] });
@@ -283,7 +283,7 @@ mod tests {
         ]))
         .unwrap();
         let (ed2, _) = writeback(&raw, &out2);
-        assert!(ed2.rip_uuids.is_empty() && ed2.routes.is_empty(), "{:?} {:?}", ed2.rip_uuids, ed2.routes.keys());
+        assert!(ed2.rip_uuids.is_empty() && ed2.routes.is_empty(), "nothing to rip or route, routes for {:?}", ed2.routes.keys());
     }
 
     /// P1c-3 (`fix_tee.py` step 1): exact duplicate raw tracks survive the canonical form as one track; the write

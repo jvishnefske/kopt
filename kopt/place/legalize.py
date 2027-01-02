@@ -4,14 +4,12 @@ Lesson 2: abstract solutions that don't realize are worthless, so every candidat
 real courtyard polygons (same side; THT parts on both) and the real outline before it is offered.
 """
 import collections
-import math
 import random
 
-import numpy as np
 import shapely
 from shapely import STRtree
 
-from .prep import outline_geom, SIDE_N
+from .prep import outline_geom
 
 # KiCad flags any positive-area courtyard overlap, even a 1 nm sliver (a 1 nm x 0.9 mm strip is 9e-7 mm^2)
 AREA_EPS = 1e-12

@@ -107,7 +107,6 @@ def kpy():
 
 
 def ingest(args, timeout):
-    t = time.time()
     try:
         r = run(kpy() + [str(HERE / 'ingest.py')] + args, timeout=timeout, cwd=str(ROOT))
     except subprocess.TimeoutExpired:

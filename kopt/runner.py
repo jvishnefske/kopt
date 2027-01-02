@@ -19,6 +19,7 @@ import time
 
 from . import rank
 from .safe_paths import ROOTS_ENV
+from pathlib import Path
 
 
 class Stop(Exception):
@@ -211,7 +212,7 @@ class Runner:
         p = os.path.join(self.work, 'best.json')
         if not os.path.exists(p):
             return None
-        rec = json.load(open(p))
+        rec = json.loads(Path(p).read_text())
         self.best = {'metrics': rec['metrics'], 'key': tuple(rank.key(rec['metrics'], self.order)),
                      'state': rec.get('state'), 'label': 'resume'}
         self.ckpt_key = self.best['key']
@@ -269,14 +270,14 @@ class Runner:
         finally:
             rc = p.wait()
         if result is None and os.path.exists(job['result_path']):
-            result = json.load(open(job['result_path']))
+            result = json.loads(Path(job['result_path']).read_text())
         if result is None:
             result = {'status': 'ERROR', 'rc': rc}
         elif 'payload_path' in result:
             # the worker's fixed name for the big parts; the path it reports is informational
             payload = os.path.join(jobs, name + '.payload.json')
             if os.path.exists(payload):
-                result.update(json.load(open(payload)))
+                result.update(json.loads(Path(payload).read_text()))
         if self.trial is not None:
             self.trial.on_job(job, result, time.time() - tj, counts)
         return result

@@ -36,6 +36,7 @@ import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 SCHEMA = 1
 CURRENT = None          # the trial of this process (set by cli.main)
@@ -109,14 +110,15 @@ def _solver_versions(cache_dir):
     cp = os.path.join(cache_dir, 'solver_versions.json') if cache_dir else None
     try:
         if cp and os.path.exists(cp):
-            c = json.load(open(cp))
+            c = json.loads(Path(cp).read_text())
             if c.get('py') == py:
                 return c['v']
-        out = subprocess.run([py, '-c', 'import ortools, numpy, json; print(json.dumps({"ortools": ortools.__version__, '
-                                        '"numpy_solver": numpy.__version__}))'], capture_output=True, text=True, timeout=30)
+        probe = ('import ortools, numpy, json; print(json.dumps({"ortools": ortools.__version__, '
+                 '"numpy_solver": numpy.__version__}))')
+        out = subprocess.run([py, '-c', probe], capture_output=True, text=True, timeout=30)
         v = json.loads(out.stdout.strip().splitlines()[-1])
         if cp:
-            json.dump({'py': py, 'v': v}, open(cp, 'w'))
+            Path(cp).write_text(json.dumps({'py': py, 'v': v}))
         return v
     except Exception:
         return {}
@@ -130,15 +132,15 @@ def environment(threads=None, cache_dir=None):
            'platform': platform.platform(), 'cpu_count': os.cpu_count(), 'threads': threads,
            'host': hashlib.sha256(socket.gethostname().encode()).hexdigest()[:12]}
     try:
-        for line in open('/proc/cpuinfo'):
+        for line in Path('/proc/cpuinfo').read_text().splitlines(keepends=True):
             if line.startswith('model name'):
                 env['cpu_model'] = line.split(':', 1)[1].strip(); break
-        for line in open('/proc/meminfo'):
+        for line in Path('/proc/meminfo').read_text().splitlines(keepends=True):
             if line.startswith('MemTotal'):
                 env['mem_gb'] = round(int(line.split()[1]) / 1e6, 1); break
         env['loadavg'] = os.getloadavg()
     except Exception:
-        pass
+        pass  # telemetry is best effort: a host without /proc leaves these fields out
     for mod in ('pcbnew', 'numba', 'shapely', 'numpy', 'scipy'):
         m = sys.modules.get(mod)
         if m is not None:
@@ -429,9 +431,9 @@ def load_trials(root=None):
         p = os.path.join(d, t, 'trial.json')
         if os.path.exists(p):
             try:
-                out.append(json.load(open(p)))
+                out.append(json.loads(Path(p).read_text()))
             except json.JSONDecodeError:
-                pass
+                pass  # a record still being written is left out of the list
     return out
 
 
@@ -496,8 +498,20 @@ def flatten(rec):
     return row
 
 
+def _write_rows(out, rows, cols, fmt):
+    """The exported trials, as CSV with the columns `cols` or as JSON lines."""
+    if fmt == 'csv':
+        import csv
+        w = csv.DictWriter(out, fieldnames=cols)
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+    else:
+        for r in rows:
+            out.write(json.dumps(r, default=str) + '\n')
+
+
 def cmd_telemetry(a):
-    import csv
     root = a.store or store_dir()
     trials = load_trials(root)
     if a.action == 'path':
@@ -513,22 +527,17 @@ def cmd_telemetry(a):
         if a.cmd_filter:
             rows = [r for r in rows if r['cmd'] == a.cmd_filter]
         cols = sorted({k for r in rows for k in r}, key=lambda k: (k.split('.')[0] != 'id', k))
-        out = open(a.out, 'w', newline='') if a.out else sys.stdout
-        if a.format == 'csv':
-            w = csv.DictWriter(out, fieldnames=cols)
-            w.writeheader()
-            for r in rows:
-                w.writerow(r)
+        if a.out:
+            with open(a.out, 'w', newline='') as out:
+                _write_rows(out, rows, cols, a.format)
         else:
-            for r in rows:
-                out.write(json.dumps(r, default=str) + '\n')
+            _write_rows(sys.stdout, rows, cols, a.format)
         if a.curves:
             with open(a.curves, 'w') as f:
                 for t in trials:
                     for c in t.get('curve', []):
                         f.write(json.dumps(dict(id=t['id'], cmd=t['cmd'], **c), default=str) + '\n')
         if a.out:
-            out.close()
             print(f'{len(rows)} trials -> {a.out}', file=sys.stderr)
         return 0
     raise SystemExit(f'unknown action {a.action}')

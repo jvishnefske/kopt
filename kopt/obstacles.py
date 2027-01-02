@@ -9,13 +9,11 @@ with no buffering error. Holes are separate items (point + drill/2) checked agai
 hole clearance and against holes with hole-to-hole. Board edge and rule areas are checked the same way.
 """
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-import numpy as np
 import shapely
 from shapely import STRtree
 
-from .config import rx, net_match
 
 TOL = 1e-6   # mm; 1 nm grid + float noise
 

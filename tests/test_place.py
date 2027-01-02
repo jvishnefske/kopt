@@ -1,10 +1,10 @@
 """Board env: kopt place end to end on synthetic boards + unit tests of prep/cluster/halo."""
 import json
-import os
 
 import pytest
 
 from conftest import needs_board, needs_worker
+from pathlib import Path
 
 pytestmark = needs_board
 
@@ -60,10 +60,10 @@ def test_place_synthetic_no_overlaps_and_heartbeat(board1, tmp_path):
     rc = _place([pro, '--work', str(w), '--time-limit', '30', '--tick', '6', '--progress', '2', '--threads', '4',
                  '--dry-run', '--quiet'])
     assert rc == 0
-    best = json.load(open(w / 'best.json'))
+    best = json.loads(Path(w / 'best.json').read_text())
     m = best['metrics']
     assert m['overlaps'] == 0 and m['copper'] == 0 and m['outside'] == 0
-    lines = [json.loads(l) for l in open(w / 'progress.jsonl')]
+    lines = [json.loads(l) for l in Path(w / 'progress.jsonl').read_text().splitlines(keepends=True)]
     inp = next(l for l in lines if l.get('label') == 'input')
     assert m['hpwl'] < 0.5 * inp['hpwl']
     assert any(l['event'] == 'regression' for l in lines) is False
@@ -91,7 +91,7 @@ def test_shrink_edges_frozen_side_drc(tmp_path):
                  '--threads', '4', '--shrink', '--write-outline', '--edge', 'J1:S', '--side', 'top-only',
                  '--out', str(out), '--verify', '--gate', 'drc,edges,side,overlaps', '--json-report', str(rep), '--quiet'])
     assert rc == 0
-    r = json.load(open(rep))
+    r = json.loads(Path(rep).read_text())
     assert r['verify']['gates'] == {'drc': True, 'edges': True, 'side': True, 'overlaps': True}
     assert r['shrink']['to_wh'][0] * r['shrink']['to_wh'][1] < 0.5 * 50 * 40
     m1 = M.extract(str(out / 'pr.kicad_pcb'))

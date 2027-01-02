@@ -1,5 +1,4 @@
 """Solver env: the CP-SAT placement model (no pcbnew)."""
-import pytest
 
 from conftest import needs_solver
 

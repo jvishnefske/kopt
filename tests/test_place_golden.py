@@ -8,6 +8,7 @@ import os
 import pytest
 
 from conftest import needs_board, needs_worker
+from pathlib import Path
 
 GOLD = os.environ.get('KOPT_GOLDEN_PROJECT')
 pytestmark = [needs_board, needs_worker, pytest.mark.skipif(not GOLD, reason='KOPT_GOLDEN_PROJECT not set')]
@@ -24,7 +25,7 @@ def test_golden_shrink_dry_run(tmp_path):
                    '--shrink', '--dry-run', '--time-limit', budget, '--tick', '60', '--progress', '30',
                    '--threads', '6', '--json-report', str(rep), '--quiet'])
     assert rc == 0
-    r = json.load(open(rep))
+    r = json.loads(Path(rep).read_text())
     b = r['best']
     assert b['overlaps'] == 0 and b['copper'] == 0 and b['outside'] == 0 and b['edge_fail'] == 0 and b['side_fail'] == 0
     assert b['area'] < r['input']['area']

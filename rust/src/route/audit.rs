@@ -518,14 +518,14 @@ mod tests {
         // straight track is removed and the 3 detour tracks are then bridges)
         let p = a.prune_uuids();
         assert!(p.contains("float") && p.contains("stub") && p.contains("stubvia"));
-        assert!(p.contains("bridge?"), "prune {p:?}");
-        assert!(!p.contains("loop1") && !p.contains("loop2") && !p.contains("loop3"), "prune {p:?}");
+        assert!(p.contains("bridge?"), "the prune set keeps the bridge? track");
+        assert!(!p.contains("loop1") && !p.contains("loop2") && !p.contains("loop3"), "the prune set takes no detour track");
         assert!(!p.iter().any(|u| u.starts_with('z')));
         // removing the straight track alone turns it into a bridge in the remaining graph: the prefer list changes
         // which path survives
         let pref: HashSet<String> = ["loop2".to_string()].into_iter().collect();
         let p2 = audit(&m, &pref).prune_uuids();
-        assert!(p2.contains("loop2") && p2.contains("loop1") && p2.contains("loop3") && !p2.contains("bridge?"), "prune {p2:?}");
+        assert!(p2.contains("loop2") && p2.contains("loop1") && p2.contains("loop3") && !p2.contains("bridge?"), "with loop2 preferred the prune set is the detour");
     }
 
     #[test]
