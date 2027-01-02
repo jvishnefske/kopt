@@ -60,7 +60,7 @@ per line (blank lines and `#` comments skipped); a relative `@file` resolves aga
 | `[place]` | `place-opt` (`kopt place`, `kopt route --place`), `rubber-band-parts` | `movable` (default `[gate] movable`, else `(C\|R\|L\|FB\|D\|TP)\d+`), `freeze`, `max_move` (default `[gate] max_move`), `step` (0.5 mm), `rotate` (false), `extra_space` (1.5; 1 = off), `halo` (0.5 pitch), `wirelength_weight` (0.25), `rounds` (24), `max_net_pads` (16), `edge_slide` (false), `band_max_move` (min of `max_move` and 1.0 mm), `band_input_copper` (false) |
 | `[loops]`, `[[loops.loop]]` | critical loops: placement cost, `kopt check loops` | `detect` (true), `connector_weight` (4), `bypass_weight` (3), `converter_weight` (6), `area_weight` (0.25), `ground`, `power`, `connectors`, `tvs`, `ignore` (patterns), `bulk_min_uf` (10), `bypass_reach` (25 mm), `fb_keepaway` (3 mm), `max_net_pads` (24); loops: `name`, `nodes` (`REF.PAD` or `REF`), `weight`, `closed` |
 | `[perimeter]` | board perimeter detector, `kopt check perimeter` | `gap` (0.05 mm), `edge_margin` (0.5 mm), `connectors` (pattern) |
-| `[rules]`, `[[rules.region]]` | rules, router | `dru_clearance` (netclass \| max), `derive_regions`, `derive_perimeter`, `derive_via`; regions: `name`, `nets`, `footprints`, `rect`, `layers`, `width`, `clearance`, `margin`, `via`, `vip`, `escape_layers`, `escape_rows` |
+| `[rules]`, `[[rules.region]]` | rules, router | `dru_clearance` (netclass \| max), `derive_regions`, `derive_perimeter`, `derive_via`, `region_clearance` (false: the exact check of new copper uses a region's `clearance` inside it); regions: `name`, `nets`, `footprints`, `rect`, `layers`, `width`, `clearance`, `margin`, `via`, `vip`, `escape_layers`, `escape_rows` |
 | `[score]` | fast scorer | `fills` (stale \| delta \| full) |
 | `[fine_escape]` | `fine-escape*` stages | `nets`, `hard_nets`, `soft_nets`, `protect_nets`, `protect_vias`, `reduce_vias.*` |
 | `[gate]` | `kopt gate`, `kopt check` | `checks`, `max_unrouted`, `bottom_allow`, `movable`, `max_move`, `through_only`, `allow_drc_types` |
@@ -68,6 +68,7 @@ per line (blank lines and `#` comments skipped); a relative `@file` resolves aga
 | `[length]`, `[[length.group]]` | `kopt check length`, `kopt tune` | `unit`, `from`, `to`, `pad_hit`, `pair_suffixes`; groups: `name`, `nets`, `max`, `min`, `match`, `pair_match`, `ref_max`, `ref_min` |
 | `[check.length]` | `kopt check length` | `rules` (a rule pack such as `rules/ddr3-imx6.toml`) |
 | `[tune]` | `kopt tune` | `layers`, `rounds`, meander geometry, `shorten` (false: two-way matching, `kopt tune --shorten`) |
+| `[decap]` | `decap-place` (`kopt place --decap`) | `parts`, `ic` (patterns, required), `reserve` (nets whose BGA pockets stay free), `reserve_refs` (default `ic`), `ground` (`GND.*\|VSS.*`), `pocket_r` (0.30), `max_loop` (6.0), `radius` (8.0), `step` (0.25), `via` (default the net's via there), `stub_max` (1.5), `stub_width`, `vip_gap` (0.10), `rotate` (true) |
 | `[stackup]` | power, length | `preset` (e.g. `jlc-6l`) or copper thickness per layer class |
 | `[power]`, `[power.rails.<name>]` | `kopt check power`, `kopt power` | `dt`; per rail `net`, `current`, `source`, `clusters` |
 | `[check.power]`, `[check.bom]` | `kopt check power` / `bom` | `via_fail`; `field`, `table`, `basic_class`, `exceptions`, stock limits |
@@ -108,6 +109,25 @@ member to the same far-end part (or above `max` / `target`); a re-route is kept 
 complete and its longest far-end path gets shorter with none longer. Then the meanders raise the rest to the
 target. The report lists every attempt, every member's length and each group's spread before and after; lengths
 include the via barrels between the copper layers of the stackup.
+
+## Decoupling capacitors off the BGA escape (`[decap]`, `kopt place --decap`)
+
+```toml
+[decap]
+parts = "C98|C102|C104"          # the caps to move
+ic = "U1"                        # whose rail pads they serve
+reserve = 'DRAM_.*'              # balls whose dog-bone pockets stay free for escape vias
+reserve_refs = "U1|U2|U3"
+max_loop = 10.0                  # rail pad to the nearest rail ball of U1, mm
+radius = 14.0
+```
+
+Each part goes to the nearest spot (from where it is) that is a legal placement on its own side, keeps its pads,
+stubs and vias `pocket_r` clear of every reserved pocket, keeps the loop short and reconnects every pad: a stub to
+own-net copper within `stub_max`, or a new via beside the pad (in a free ball-field pocket or on rings around the
+pad) that lands in a filled zone of its net on an inner layer; a via's hole stays `vip_gap` outside every pad. A
+part with no such spot stays. With `[rules] region_clearance = true` a `[[rules.region]]`'s `clearance` (e.g. 0.09
+inside a ball field whose `.kicad_dru` lowers the Power class there) applies to the exact check.
 
 ## Examples
 

@@ -161,6 +161,8 @@ pub struct Rules {
     /// `.kicad_dru` `annular_width` minimums. Every via size `Rules` hands out satisfies it.
     pub min_annular: f64,
     pub regions: Vec<Region>,
+    /// `[rules] region_clearance`: the exact check uses a region's clearance inside it (`clr_override`)
+    pub region_clearance: bool,
     fp_bbox: Vec<(String, [f64; 4])>,
 }
 
@@ -207,8 +209,23 @@ impl Rules {
                 .filter_map(|c| c.min)
                 .fold(g("min_annular"), f64::max),
             regions,
+            region_clearance: cfg.rules.region_clearance,
             fp_bbox: m.footprints.iter().map(|f| (f.reference.clone(), f.bbox)).collect(),
         }
+    }
+
+    /// With `[rules] region_clearance`: the clearance of new copper of `net` whose points `pts` (track ends, a via
+    /// centre) all lie in regions that set one (the largest of them); None otherwise (the net-class clearance).
+    pub fn clr_override(&self, net: &str, pts: &[(f64, f64)], layer: Option<&str>) -> Option<f64> {
+        if !self.region_clearance || pts.is_empty() {
+            return None;
+        }
+        let mut c: Option<f64> = None;
+        for q in pts {
+            let r = self.region_at(net, q.0, q.1, layer)?.clearance?;
+            c = Some(c.map_or(r, |x: f64| x.max(r)));
+        }
+        c.map(|v| v.max(self.min_clearance))
     }
 
     fn cls(&self, net: &str) -> &NetClass {

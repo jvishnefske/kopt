@@ -578,7 +578,7 @@ impl Obstacles {
             Some(l) => l,
             None => return (false, vec![]),
         };
-        let bad = self.copper_conflicts(&s, w / 2.0, net, l, rules, None, false);
+        let bad = self.copper_conflicts(&s, w / 2.0, net, l, rules, rules.clr_override(net, &[a, b], Some(layer)), false);
         let ok = bad.is_empty() && self.edge_ok(&s, w / 2.0) && self.keepout_ok(&s, w / 2.0, Some(layer), "track");
         (ok, bad)
     }
@@ -586,8 +586,9 @@ impl Obstacles {
     pub fn check_via(&self, xy: P, d: f64, drill: f64, net: &str, layers: &[usize], rules: &Rules) -> (bool, Vec<&Item>) {
         let s = Shape::Point(xy);
         let mut bad = vec![];
+        let c = rules.clr_override(net, &[xy], None);
         for &l in layers {
-            bad.extend(self.copper_conflicts(&s, d / 2.0, net, l, rules, None, false));
+            bad.extend(self.copper_conflicts(&s, d / 2.0, net, l, rules, c, false));
         }
         bad.extend(self.hole_conflicts(xy, drill / 2.0, net, layers));
         // annular ring (KiCad `annular_width`): a via whose pad is too small for its drill is illegal anywhere
