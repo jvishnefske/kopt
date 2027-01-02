@@ -59,26 +59,35 @@ class Ctx:
         return dst
 
 
-def frozen_by_copper(mdl):
-    """Footprints with routed copper attached (a track/via of the same net touching one of their pads)."""
-    from .metrics import in_pad
+def _copper_ends(mdl):
+    """Per net, the track ends and vias of that net: ((x, y), layer), a via on layer '*'."""
     ends = {}
     for t in mdl['tracks']:
         for p in (t['a'], t['b']):
             ends.setdefault(t['net'], []).append((tuple(p), t['layer']))
     for v in mdl['vias']:
         ends.setdefault(v['net'], []).append(((v['x'], v['y']), '*'))
-    out = set()
-    for f in mdl['footprints']:
-        for p in f['pads']:
-            if not p['net'] or p['net'] not in ends:
-                continue
-            for pt, l in ends[p['net']]:
-                if (l == '*' or l in p['layers']) and abs(pt[0] - p['x']) < 10 and abs(pt[1] - p['y']) < 10 and in_pad(pt, p):
-                    out.add(f['ref']); break
-            if f['ref'] in out:
-                break
-    return out
+    return ends
+
+
+def _touches(pad, pt, layer, in_pad):
+    """Whether copper end pt on layer lies on pad (same layer, or a via)."""
+    if layer != '*' and layer not in pad['layers']:
+        return False
+    return abs(pt[0] - pad['x']) < 10 and abs(pt[1] - pad['y']) < 10 and in_pad(pt, pad)
+
+
+def _pad_has_copper(pad, ends, in_pad):
+    if not pad['net'] or pad['net'] not in ends:
+        return False
+    return any(_touches(pad, pt, layer, in_pad) for pt, layer in ends[pad['net']])
+
+
+def frozen_by_copper(mdl):
+    """Footprints with routed copper attached (a track/via of the same net touching one of their pads)."""
+    from .metrics import in_pad
+    ends = _copper_ends(mdl)
+    return {f['ref'] for f in mdl['footprints'] if any(_pad_has_copper(p, ends, in_pad) for p in f['pads'])}
 
 
 def board_metrics(pcb, cfg, nets=None, drc=False, ws=None):

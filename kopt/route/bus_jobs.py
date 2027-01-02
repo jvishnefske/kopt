@@ -10,7 +10,7 @@ from .bus_solve import Lattice, solve_set
 def job(job, em):
     """Solver-env entry for kind 'bus': modes solve | route (solo + incremental + LNS, streamed)."""
     L = json.loads(Path(job['lat']).read_text())
-    Lt = Lattice(L)
+    lattice = Lattice(L)
     mode = job.get('mode', 'route')
     if mode == 'geom':
         from .geomopt import solve_lp
@@ -19,12 +19,12 @@ def job(job, em):
     workers = int(job.get('workers', 8))
     if mode == 'solve':
         nets = job.get('nets') or L['nets']
-        sol, st, obj = solve_set(Lt, nets, budget, em, tick=job.get('tick', 60), workers=workers,
+        sol, st, obj = solve_set(lattice, nets, budget, em, tick=job.get('tick', 60), workers=workers,
                                  seed=job.get('seed', 0), opts=job.get('opts'), fix=job.get('fix'),
                                  hint=job.get('hint'), feas=job.get('feas', False))
         return {'status': st, 'obj': obj, 'solution': sol}
     from .lns import route
-    return route(Lt, job, em, budget)
+    return route(lattice, job, em, budget)
 
 
 def diagnose_job(job, em):
