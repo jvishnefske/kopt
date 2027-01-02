@@ -8,7 +8,8 @@ an arbitrary program. Every such value goes through this module first, and only 
   checkout or one beside it, the working directory, the temporary directory, the read-only Nix store, or a
   directory listed in $KOPT_PATH_ROOTS (separated by os.pathsep);
 - checked_program: finds a program (a path, or a name on PATH) and refuses one that is neither in an allowed root
-  nor in a PATH directory.
+  nor in a PATH directory;
+- checked_seconds: turns a time limit into plain digits for a child process, to the millisecond.
 
 A refusal is a SystemExit that names the value, raised before anything is read, written or run.
 """
@@ -55,3 +56,14 @@ def checked_program(value):
         raise SystemExit(f'{name}: no such program')
     path_dirs = [os.path.abspath(d) for d in os.environ.get('PATH', '').split(os.pathsep) if d]
     return _under(os.path.abspath(found), allowed_roots() + path_dirs)
+
+
+def checked_seconds(value):
+    """The time limit `value`, a positive number of seconds, as the text to pass on to a child process."""
+    try:
+        milliseconds = int(float(value) * 1000)
+    except (OverflowError, ValueError):   # inf, nan or no number at all
+        milliseconds = 0
+    if milliseconds <= 0:
+        raise SystemExit(f'{value!r}: expected a positive number of seconds')
+    return str(milliseconds / 1000)

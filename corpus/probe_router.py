@@ -24,7 +24,7 @@ KOPT_RS = os.environ.get('KOPT_RS', str(ROOT / 'rust' / 'target' / 'release' / '
 CG = ROOT / 'corpus-gen' / 'target' / 'release' / 'corpus-gen'
 sys.path.insert(0, str(ROOT))
 
-from kopt.safe_paths import checked_path  # noqa: E402
+from kopt.safe_paths import checked_path, checked_seconds  # noqa: E402
 
 
 def before(model):
@@ -67,6 +67,7 @@ def main():
     a = ap.parse_args()
     out = Path(checked_path(a.out))
     work = Path(checked_path(a.work or out.parent / 'probe-work'))
+    time_limit = checked_seconds(a.time_limit)
     res = []
     for m in a.models:
         m = Path(checked_path(m))
@@ -76,7 +77,7 @@ def main():
             shutil.rmtree(w)
         w.mkdir(parents=True)
         rec = {'model': str(m), 'name': name, 'before': before(m)}
-        cmd = [KOPT_RS, 'route', '--model', str(m), '--time-limit', str(a.time_limit), '--work', str(w / 'rs'),
+        cmd = [KOPT_RS, 'route', '--model', str(m), '--time-limit', time_limit, '--work', str(w / 'rs'),
                '--out', str(w / 'edits.json'), '--json-report', str(w / 'report.json'), '--quiet', '--seed', '0']
         t = time.time()
         try:

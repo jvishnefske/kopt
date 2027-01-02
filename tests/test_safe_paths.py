@@ -89,3 +89,14 @@ def test_pipeline_stage_takes_tuning_options_only(sandbox, monkeypatch):
     for bad in ('--out x', '--work=x', '--seed 0 -x', '--guide /etc/passwd'):
         with pytest.raises(SystemExit):
             stage_flags(bad)
+
+
+def test_seconds_become_plain_digits():
+    assert S.checked_seconds(60.0) == '60.0'
+    assert S.checked_seconds('1.5') == '1.5'
+
+
+@pytest.mark.parametrize('bad', ['--out', '', 0, -1, 0.0001, float('nan'), float('inf')])
+def test_seconds_refusals(bad):
+    with pytest.raises(SystemExit, match='positive number of seconds'):
+        S.checked_seconds(bad)
