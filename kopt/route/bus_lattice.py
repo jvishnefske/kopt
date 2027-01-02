@@ -16,7 +16,6 @@ Tables (exact, from the project's rules through kopt.obstacles' (base, radius) m
 import collections
 import json
 import math
-import re
 
 import numpy as np
 import shapely
@@ -202,7 +201,6 @@ def build(model, rules, cfg, name, extra_gap_layers=(), overrides=None, keep_net
     # shift so i=0 is imin
     fr.u0 = fr.u_of(imin)
     NR = rr[-1] + 1
-    us_i = np.arange(NX)
     log(f'bus {name}: {len(nets)} nets, axis {fr.axis}{"+" if fr.sign > 0 else "-"}, step {st}, {NX}x{NR} lattice, '
         f'{nb} gap bands of {bs * st:.3f} mm, layers {LAY} gap {gapL}')
 

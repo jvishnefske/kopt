@@ -15,13 +15,14 @@ import threading
 import time
 
 from .safe_paths import checked_path
+from pathlib import Path
 
 KINDS = {
     'toy': 'kopt.cpsat_util:toy_job',
     'sleep': 'kopt.cpsat_util:sleep_job',
     'place': 'kopt.place.cpsat_place:job',
-    'bus': 'kopt.route.bus_solve:job',
-    'bus_diagnose': 'kopt.route.bus_solve:diagnose_job',
+    'bus': 'kopt.route.bus_jobs:job',
+    'bus_diagnose': 'kopt.route.bus_jobs:diagnose_job',
 }
 
 
@@ -63,7 +64,7 @@ class Emitter:
 
 def main(argv=None):
     argv = argv or sys.argv[1:]
-    job = json.load(open(checked_path(argv[0])))
+    job = json.loads(Path(checked_path(argv[0])).read_text())
     em = Emitter(job.get('progress', 30))
     def stop(sig, frm):
         em.stop.set()

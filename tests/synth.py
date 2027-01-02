@@ -10,6 +10,7 @@ import json
 import os
 
 import pcbnew
+from pathlib import Path
 
 FP_DIR = os.environ.get('KICAD10_FOOTPRINT_DIR', '')
 MM = pcbnew.FromMM
@@ -64,7 +65,7 @@ def make_project(d, name='syn', outline=(0, 0, 40, 30), parts=(), nets=None, cla
     pcb = os.path.join(d, name + '.kicad_pcb')
     write_pro(pro, name, classes, rules)
     if dru:
-        open(os.path.join(d, name + '.kicad_dru'), 'w').write(dru)
+        Path(os.path.join(d, name + '.kicad_dru')).write_text(dru)
     b = pcbnew.NewBoard(pcb)
     b.SetCopperLayerCount(layers)
     x0, y0, x1, y1 = outline

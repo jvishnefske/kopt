@@ -2,7 +2,6 @@
 
 KiCad 10 DRC, measured with kicad-cli on a board like the one built here: Margin shapes (board-level and footprint
 graphics) are edges with their stroke width and fill; texts on Margin are not."""
-import pytest
 
 from conftest import needs_board
 

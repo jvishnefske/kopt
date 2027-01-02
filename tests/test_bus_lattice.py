@@ -1,5 +1,4 @@
 """Board env: bus lattice derivation (frame from end parts, tables from rules) on the synthetic two-BGA board."""
-import os
 
 import pytest
 
@@ -36,7 +35,7 @@ def test_frame_rows_tables(busproj):
         assert t['r1'] in lat['rows'] and t['r2'] in lat['rows'] and t['r1'] < t['r2']
         assert t['l1'] == [0] and t['l2'] == [0]           # BGA pads on F.Cu = layer index 0
     # field A ends 1.0 mm past A's last bus row; gap is a whole number of bands
-    rows = lat['rows']
+    assert 'rows' in lat
     assert lat['rB'] - lat['rA'] == lat['nb'] * lat['band_steps'] and lat['nb'] >= 10
     # a lattice segment through a foreign ball on F.Cu is blocked, one in a channel is free
     lay = lat['layers'].index('F.Cu')

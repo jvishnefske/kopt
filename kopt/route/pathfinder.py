@@ -216,12 +216,11 @@ def _hh_ok(y, x, u, ownV, kHH, hh_back, prev, nx, ny):
         pc = prev[c]
         if pc < 0:
             break
-        cx = c % nx; ct = c // nx
+        ct = c // nx
         px = pc % nx; pt = pc // nx
         if ct // ny != pt // ny:          # layer change at (py, px)
             py = pt % ny
             if not (py == y and px == x):
-                d2 = (py - y) * (py - y) + (px - x) * (px - x)
                 for k in range(kHH.shape[0]):
                     if kHH[k, 0] == py - y and kHH[k, 1] == px - x:
                         return False

@@ -345,6 +345,15 @@ mod imp {
         prm
     }
 
+    /// The choice variables of connection `i`, one per candidate path: `x{i}_{j}`.
+    fn cand_vars(i: usize, n: usize) -> Vec<Bool> {
+        let mut v = Vec::with_capacity(n);
+        for j in 0..n {
+            v.push(Bool::new_const(format!("x{i}_{j}")));
+        }
+        v
+    }
+
     fn rlimit_of(st: &z3::Statistics) -> u64 {
         match st.value("rlimit count") {
             Some(z3::StatisticsValue::UInt(v)) => v as u64,
@@ -361,7 +370,7 @@ mod imp {
         let mut o = z3::with_z3_config(&zc, || {
             let sv = z3::Solver::new_for_logic("QF_FD").unwrap_or_else(z3::Solver::new);
             let _ = sv.set_params(&seed_params(seed));
-            let x: Vec<Vec<Bool>> = conns.iter().enumerate().map(|(i, c)| (0..c.cands.len()).map(|j| Bool::new_const(format!("x{i}_{j}"))).collect()).collect();
+            let x: Vec<Vec<Bool>> = conns.iter().enumerate().map(|(i, c)| cand_vars(i, c.cands.len())).collect();
             for xs in &x {
                 sv.assert(&Bool::or(xs));
                 if xs.len() >= 2 {
@@ -474,7 +483,7 @@ mod imp {
             prm.set_u32("smt.random_seed", sd);
             prm.set_u32("sat.random_seed", sd);
             let _ = opt.set_params(&prm);
-            let x: Vec<Vec<Bool>> = conns.iter().enumerate().map(|(i, c)| (0..c.cands.len()).map(|j| Bool::new_const(format!("x{i}_{j}"))).collect()).collect();
+            let x: Vec<Vec<Bool>> = conns.iter().enumerate().map(|(i, c)| cand_vars(i, c.cands.len())).collect();
             for xs in &x {
                 opt.assert(&Bool::or(xs));
                 if xs.len() >= 2 {

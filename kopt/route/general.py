@@ -24,7 +24,7 @@ from .. import metrics as MET
 from ..geom import merge_collinear, snap
 from ..obstacles import Obstacles, check_new_copper
 from . import pathfinder as PF
-from .cmd import select_nets, rip_predicate
+from .selection import select_nets, rip_predicate
 from .grid import Grid, BLOCK
 
 

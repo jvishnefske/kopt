@@ -1,7 +1,6 @@
 """Solver env: the bus CP-SAT model on a tiny hand-made lattice (no board, no pcbnew)."""
 import threading
 
-import pytest
 
 from conftest import needs_solver
 
@@ -73,7 +72,7 @@ def test_too_close_terminals_force_other_layer():
 def test_fixed_copper_forbidden():
     # block the straight path of A on layer 0 at row 1: it must jog or change layer
     L = tiny({'A': (10, 10)}, blocked_seg=['0,1,10,0'])
-    (sol, st, obj), Lt = solve(L)
+    (sol, st, obj), _ = solve(L)
     assert sol is not None
     p = sol['A']
     q = 1

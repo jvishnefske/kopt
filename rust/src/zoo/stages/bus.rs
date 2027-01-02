@@ -217,7 +217,10 @@ mod tests {
     fn is_chain(m: &Model, net: &str, refs: &[&str]) -> bool {
         // KiCad's connectivity: a leg may end on the edge of a pad
         let lm = LengthModel::new(m, Opts { pad_hit: PadHit::Overlap });
-        let pad = |r: &str| lm.pads_of(net).iter().copied().find(|&p| lm.pad_name(p).starts_with(&format!("{r}."))).unwrap();
+        let pad = |r: &str| {
+            let prefix = [r, "."].concat();
+            lm.pads_of(net).iter().copied().find(|&p| lm.pad_name(p).starts_with(&prefix)).unwrap()
+        };
         let ids: Vec<_> = refs.iter().map(|r| pad(r)).collect();
         let Some(whole) = lm.path(net, ids[0], *ids.last().unwrap()) else { return false };
         let legs: f64 = ids.windows(2).map(|w| lm.path(net, w[0], w[1]).map(|p| p.length).unwrap_or(f64::INFINITY)).sum();

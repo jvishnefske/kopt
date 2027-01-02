@@ -32,6 +32,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from ab_stats import compare
+
 METRICS = ["unrouted", "via_violations", "vias", "skew", "length"]
 ALPHA = 0.05
 
@@ -89,28 +91,6 @@ def run_one(binary, model, arm, seed, time_limit, flags, outdir, board=None, _re
         import ab_kicad
         res["kicad_unrouted"] = ab_kicad.kicad_count(board, edits, d / "kicad")
     return res
-
-
-def compare(base, cand, metric):
-    from scipy.stats import mannwhitneyu
-    xa = [r[metric] for r in base if r.get(metric) is not None]
-    xb = [r[metric] for r in cand if r.get(metric) is not None]
-    out = {"metric": metric, "n_base": len(xa), "n_cand": len(xb),
-           "median_base": _median(xa), "median_cand": _median(xb)}
-    if not xa or not xb or (min(xa + xb) == max(xa + xb)):
-        out.update(p=1.0, r=0.0)
-        return out
-    res = mannwhitneyu(xb, xa, alternative="two-sided")
-    out.update(p=float(res.pvalue), r=2.0 * float(res.statistic) / (len(xb) * len(xa)) - 1.0)
-    return out
-
-
-def _median(xs):
-    if not xs:
-        return None
-    s = sorted(xs)
-    m = len(s) // 2
-    return s[m] if len(s) % 2 else 0.5 * (s[m - 1] + s[m])
 
 
 def judge(stats):

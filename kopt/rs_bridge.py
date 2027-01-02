@@ -16,6 +16,7 @@ import subprocess
 import sys
 
 from .safe_paths import checked_path
+from pathlib import Path
 
 
 def binary():
@@ -43,7 +44,7 @@ def export_model(pcb, out):
 def _save(board, path):
     import pcbnew
     pro = os.path.splitext(path)[0] + '.kicad_pro'
-    keep = open(pro, 'rb').read() if os.path.exists(pro) else None
+    keep = Path(pro).read_bytes() if os.path.exists(pro) else None
     tmp = path + '.tmp.kicad_pcb'
     pcbnew.SaveBoard(tmp, board, True)
     os.replace(tmp, path)
@@ -52,7 +53,7 @@ def _save(board, path):
         if os.path.exists(junk):
             os.remove(junk)
     if keep is not None:
-        open(pro, 'wb').write(keep)
+        Path(pro).write_bytes(keep)
 
 
 def apply_edits(pcb_in, edits_path, pcb_out):
@@ -61,7 +62,7 @@ def apply_edits(pcb_in, edits_path, pcb_out):
     from .project import load_board
     if not str(pcb_out).endswith('.kicad_pcb'):
         raise ValueError(f'output must be a .kicad_pcb path, pcbnew cannot reopen {pcb_out}')
-    ed = json.load(open(edits_path))
+    ed = json.loads(Path(edits_path).read_text())
     b = load_board(pcb_in)
     mode = ed.get('rip_mode') or 'none'
     if ed.get('rip_nets') and mode != 'none':

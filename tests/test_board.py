@@ -4,6 +4,7 @@ import os
 import pytest
 
 from conftest import needs_board
+from pathlib import Path
 
 pytestmark = needs_board
 
@@ -66,7 +67,7 @@ def test_writer_and_metrics_and_verify(proj, tmp_path):
     from kopt import verify as V
     pro, pcb, d = proj
     ws = project.Workspace(pro, str(tmp_path / 'w'))
-    pro_before = open(os.path.join(d, 'syn.kicad_pro'), 'rb').read()
+    pro_before = Path(os.path.join(d, 'syn.kicad_pro')).read_bytes()
     b = pcbnew.LoadBoard(ws.pcb)
     m = M.extract(ws.pcb, b)
     p1 = next(p for f in m['footprints'] if f['ref'] == 'R1' for p in f['pads'] if p['num'] == '2')
@@ -74,7 +75,7 @@ def test_writer_and_metrics_and_verify(proj, tmp_path):
     nt, nv = writer.add_routes(b, {'SIG1': {'segs': [('F.Cu', (p1['x'], p1['y']), (p2['x'], p2['y']), 0.2)], 'vias': []}})
     assert nt == 1
     ws.save_board(b)
-    assert open(os.path.join(d, 'syn.kicad_pro'), 'rb').read() == pro_before      # input untouched
+    assert Path(os.path.join(d, 'syn.kicad_pro')).read_bytes() == pro_before      # input untouched
     b2 = pcbnew.LoadBoard(ws.pcb)
     m2 = M.extract(ws.pcb, b2)
     mm = metrics.compute(m2, b2, nets=['SIG1'])

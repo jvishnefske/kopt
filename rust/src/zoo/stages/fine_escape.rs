@@ -2255,6 +2255,15 @@ mod z3arm {
     use z3::ast::Bool;
     use z3::{Optimize, Params, SatResult};
 
+    /// The layer variables of group `k`, one per layer: `x_{k}_{l}`.
+    fn layer_vars(k: usize, nl: usize) -> Vec<Bool> {
+        let mut v = Vec::with_capacity(nl);
+        for l in 0..nl {
+            v.push(Bool::new_const(format!("x_{k}_{l}")));
+        }
+        v
+    }
+
     /// rlimit per corner and per budget unit charged (as z3-window: 4 rlimit per unit)
     pub const RLIMIT: u64 = 2_000_000;
     pub const RLIMIT_PER_UNIT: u64 = 4;
@@ -2416,7 +2425,7 @@ mod z3arm {
                 let mut prm = Params::new();
                 prm.set_u32("random_seed", seed);
                 let _ = opt.set_params(&prm);
-                let xs: Vec<Vec<Bool>> = (0..gidx.len()).map(|k| (0..nl).map(|l| Bool::new_const(format!("x_{k}_{l}"))).collect()).collect();
+                let xs: Vec<Vec<Bool>> = (0..gidx.len()).map(|k| layer_vars(k, nl)).collect();
                 for row in &xs {
                     opt.assert(z3::ast::atmost(row.iter(), 1));
                     opt.assert(z3::ast::atleast(row.iter(), 1));

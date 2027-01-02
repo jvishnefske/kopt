@@ -6,6 +6,7 @@ import pytest
 
 from kopt.geom import segseg
 from conftest import needs_board
+from pathlib import Path
 
 N8 = [(0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)]
 
@@ -66,7 +67,7 @@ def test_synthetic_routes_clean(tmp_path):
     rc = main(['route', pro, '--work', str(tmp_path / 'w'), '--out', out, '--time-limit', '120', '--quiet',
                '--json-report', rep])
     assert rc == 0 and os.path.exists(out)
-    r = json.load(open(rep))
+    r = json.loads(Path(rep).read_text())
     assert r['metrics']['unrouted'] == 0 and r['routed_legal'] == r['to_route'] == 15
     assert r['metrics']['vias'] > 0                       # the crossing nets need layer changes
     # independent DRC on the published board (fresh staged project copy)
@@ -90,7 +91,7 @@ def test_progress_cadence(tmp_path):
     rc = main(['route', pro, '--work', str(tmp_path / 'w'), '--time-limit', '60', '--tick', '1', '--progress', '0.5',
                '--quiet', '--dry-run'])
     assert rc == 0
-    recs = [json.loads(l) for l in open(tmp_path / 'w' / 'progress.jsonl')]
+    recs = [json.loads(l) for l in Path(tmp_path / 'w' / 'progress.jsonl').read_text().splitlines(keepends=True)]
     iters = [r for r in recs if r['event'] == 'iter']
     assert iters and all('routed' in r and 'overused' in r and 'vias' in r and 'length' in r for r in iters)
     ts = [r['t'] for r in recs]
@@ -111,5 +112,5 @@ def test_golden_smoke(tmp_path):
                '--nets', os.environ.get('KOPT_GOLDEN_NETS', '.*(SPI|I2C|UART).*'), '--quiet', '--dry-run',
                '--json-report', rep, '--verify'])
     assert rc == 0
-    r = json.load(open(rep))
+    r = json.loads(Path(rep).read_text())
     print('golden smoke:', r['routed_legal'], '/', r['to_route'], 'verify', r.get('verify'))

@@ -46,7 +46,7 @@ def kicad_job(pcb, out_model, out_json):
     b = project.load_board(str(pcb))
     total, per = connectivity.unrouted(b, None, fill=False)
     export_model(str(pcb), str(out_model))
-    json.dump({'unrouted': total, 'per_net': per}, open(out_json, 'w'))
+    Path(out_json).write_text(json.dumps({'unrouted': total, 'per_net': per}))
 
 
 def apply_job(meta_pcb, raw, out_json_model, d, name):
@@ -55,7 +55,7 @@ def apply_job(meta_pcb, raw, out_json_model, d, name):
     from kopt import rs_bridge
     edp = d / 'edits.json'
     pcb = zoo_truth.stage_board(meta_pcb, d / 'board', name)
-    ed = json.load(open(edp))
+    ed = json.loads(Path(edp).read_text())
     zoo_truth.remove_teardrops(pcb, ed.get('rip_teardrops', []))
     rs_bridge.apply_edits(str(pcb), str(edp), str(pcb))
     return pcb
@@ -63,8 +63,8 @@ def apply_job(meta_pcb, raw, out_json_model, d, name):
 
 def patch_settings(src_model, settings_model, dst):
     """copy the zone fill settings of settings_model onto src_model's zones (by net, layers, priority, name)"""
-    m = json.load(open(src_model))
-    s = json.load(open(settings_model))
+    m = json.loads(Path(src_model).read_text())
+    s = json.loads(Path(settings_model).read_text())
     keys = ('min_thickness', 'island_mode', 'island_area', 'hatch')
     by = {}
     for z in s['zones']:
@@ -79,7 +79,7 @@ def patch_settings(src_model, settings_model, dst):
             for kk in keys:
                 if kk in c[i]:
                     z[kk] = c[i][kk]
-    json.dump(m, open(dst, 'w'))
+    Path(dst).write_text(json.dumps(m))
 
 
 def fast(kopt, model, fills, extra=()):
@@ -115,8 +115,8 @@ def job(a, bid, algo, rec, meta):
             if not (om.exists() and (d / 'run.json').exists()):
                 rep = json.loads(sh([a.kopt_rs, 'zoo', 'run', '--algo', algo, '--model', meta['path'], '--seed', 0, '--budget', rec['budget'], '--wall', 180,
                                      '--fills', 'stale', '--out', om]))
-                json.dump(rep, open(d / 'run.json', 'w'))
-            rep = json.load(open(d / 'run.json'))
+                Path(d / 'run.json').write_text(json.dumps(rep))
+            rep = json.loads(Path(d / 'run.json').read_text())
             row['rerun_hash_ok'] = rep['board_out'] == rec['board_out']
             row['record_fast'] = rec['score']['unrouted']
             sh([a.kopt_rs, 'zoo', 'writeback', '--raw', meta['path'], '--model', om, '--out', d / 'edits.json'])
@@ -124,7 +124,7 @@ def job(a, bid, algo, rec, meta):
         km, kj = d / 'kicad.model.json', d / 'kicad.json'
         if not (km.exists() and kj.exists()):
             sh([py, me, '--kicad-job', pcb, km, kj])
-        k = json.load(open(kj))
+        k = json.loads(Path(kj).read_text())
         row['kicad'] = {'unrouted': k['unrouted'], 'per_net': k['per_net']}
         pm = d / 'out.p.json'
         patch_settings(om, km, pm)
@@ -167,7 +167,7 @@ def main():
         return
     a.out, a.corpus = checked_path(a.out), checked_path(a.corpus)
     a.kopt_rs = checked_program(a.kopt_rs)
-    recs = [json.loads(l) for l in open(checked_path(a.records)) if l.strip()]
+    recs = [json.loads(l) for l in Path(checked_path(a.records)).read_text().splitlines(keepends=True) if l.strip()]
     algos = a.algos.split(',')
     jobs = {}
     for r in recs:
@@ -186,7 +186,7 @@ def main():
         for f in futs:
             row = f.result()
             rows.append(row)
-            json.dump(rows, open(Path(a.out) / 'refill_truth.json', 'w'), indent=1)
+            Path(Path(a.out) / 'refill_truth.json').write_text(json.dumps(rows, indent=1))
             g = lambda k: row.get(k, {}).get('unrouted', '-')  # noqa: E731
             print(f"{row['board']:36s} {row['algo']:24s} kicad {g('kicad')!s:>5} stale {g('stale')!s:>5} delta {g('delta')!s:>5} full {g('full')!s:>5} exact {g('exact')!s:>5} exs {g('exact_shape')!s:>5}"
                   f"  xor% full {row.get('area_full', {}).get('xor_pct', '-')} delta {row.get('area_delta', {}).get('xor_pct', '-')}  {row.get('error', '')[:200]}", flush=True)

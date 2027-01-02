@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import subprocess
-import sys
+from pathlib import Path
 
 KICAD_EXT = ('.kicad_pcb', '.kicad_pro', '.kicad_sch', '.kicad_dru', '.kicad_sym', '.kicad_prl', '.kicad_wks',
              '.lib', '.dcm')
@@ -55,7 +55,7 @@ def _lib_dirs(d):
     for t in ('fp-lib-table', 'sym-lib-table'):
         p = os.path.join(d, t)
         if os.path.exists(p):
-            for m in re.finditer(r'\$\{KIPRJMOD\}/([^")]+)', open(p).read()):
+            for m in re.finditer(r'\$\{KIPRJMOD\}/([^")]+)', Path(p).read_text()):
                 out.add(m.group(1).split('/')[0])
     return out
 
@@ -92,7 +92,7 @@ class Workspace:
             copy_project(self.src_dir, self.stem, self.proj)
         self.pcb = os.path.join(self.proj, self.stem + '.kicad_pcb')
         self.pro = os.path.join(self.proj, self.stem + '.kicad_pro')
-        self._pro_bytes = open(os.path.join(self.src_dir, self.stem + '.kicad_pro'), 'rb').read()
+        self._pro_bytes = Path(os.path.join(self.src_dir, self.stem + '.kicad_pro')).read_bytes()
         os.makedirs(self.work, exist_ok=True)
 
     @property
@@ -153,12 +153,12 @@ def fill_zones(pcb_path, ws=None):
         ws.save_board(b, pcb_path)
     else:
         pro = os.path.splitext(pcb_path)[0] + '.kicad_pro'
-        keep = open(pro, 'rb').read() if os.path.exists(pro) else None
+        keep = Path(pro).read_bytes() if os.path.exists(pro) else None
         tmp = pcb_path + '.tmp.kicad_pcb'
         pcbnew.SaveBoard(tmp, b, True)
         os.replace(tmp, pcb_path)
         if keep is not None:
-            open(pro, 'wb').write(keep)
+            Path(pro).write_bytes(keep)
     return b
 
 

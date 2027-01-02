@@ -15,7 +15,6 @@ import collections
 AREA_EPS = 1e-12   # KiCad flags any positive-area courtyard overlap (1 nm slivers included)
 import heapq
 import math
-import re
 
 from .config import rx, net_match
 from .geom import dist

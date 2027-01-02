@@ -24,7 +24,6 @@ detail only, as capped or refill-renamed types churn there. `--keep-drc` keeps t
 import argparse
 import collections
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -136,13 +135,12 @@ def main():
     engine = checked_program(a.kopt_rs)
     writeback_engine = checked_program(a.writeback_kopt_rs) if a.writeback_kopt_rs else engine
     out.mkdir(parents=True, exist_ok=True)
-    recs = [json.loads(l) for l in open(checked_path(a.records)) if l.strip()]
+    recs = [json.loads(l) for l in Path(checked_path(a.records)).read_text().splitlines(keepends=True) if l.strip()]
     recs = [r for r in recs if r.get('meta') and r['seed'] == a.seed]
     by = {}
     for r in recs:
         by.setdefault(r['board'], {})[label(r)] = r
     rows = []
-    base_cache = {}
     for bid in sorted(by):
         if a.boards and not re.search(a.boards, bid):
             continue
@@ -202,7 +200,7 @@ def main():
                 wb = json.loads(sh([writeback_engine, 'zoo', 'writeback', '--raw', raw, '--model', om, '--out', edp]))
                 row['writeback'] = wb
                 pcb = stage_board(meta.get('kicad_pcb') or base_pcb, ad / 'board', meta['name'])
-                ed = json.load(open(edp))
+                ed = json.loads(Path(edp).read_text())
                 row['teardrops_removed'] = remove_teardrops(pcb, ed.get('rip_teardrops', []))
                 row['applied'] = rs_bridge.apply_edits(str(pcb), str(edp), str(pcb))
                 res, drc_b = truth_score.score(pcb, ad / 'score', cli)
@@ -234,14 +232,14 @@ def main():
             k = row.get('kicad', {})
             print(f"{bid:44s} {label(r):16s} fast {row['fast']['unrouted']:5d}  kicad {k.get('unrouted', '-')!s:>5}  drc_new {k.get('drc_new', '-')!s:>4}  net {k.get('drc_net_new', '-')!s:>4}"
                   f"  rerun {row.get('rerun_hash_ok')}  {row.get('error', '')[:80]}", flush=True)
-            json.dump(rows, open(out / 'truth.json', 'w'), indent=1)
+            Path(out / 'truth.json').write_text(json.dumps(rows, indent=1))
         if not a.keep:
             shutil.rmtree(bd / 'base_score', ignore_errors=True)
     ok = [r for r in rows if 'kicad' in r]
     summary = {'rows': len(rows), 'scored': len(ok), 'agree': sum(r['agree'] for r in ok),
                'mean_abs_gap': round(sum(abs(r['fast']['unrouted'] - r['kicad']['unrouted']) for r in ok) / max(1, len(ok)), 3),
                'rerun_hash_ok': sum(1 for r in ok if r.get('rerun_hash_ok'))}
-    json.dump({'summary': summary, 'rows': rows}, open(out / 'truth.json', 'w'), indent=1)
+    Path(out / 'truth.json').write_text(json.dumps({'summary': summary, 'rows': rows}, indent=1))
     print(json.dumps(summary))
 
 

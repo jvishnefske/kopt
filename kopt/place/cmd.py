@@ -62,7 +62,7 @@ class Placer:
         import pcbnew
         from .. import model as M
         from ..rules import Rules
-        from ..cli import frozen_by_copper
+        from ..ctx import frozen_by_copper
         from . import prep, halo, cluster
         from .edges import edge_rows
         self.a, self.ctx, self.ws, self.cfg = a, ctx, ctx.ws, ctx.cfg
@@ -375,7 +375,7 @@ class Placer:
 
 
 def run(a):
-    from ..cli import Ctx
+    from ..ctx import Ctx
     ctx = Ctx(a, 'place')
     pl = Placer(a, ctx)
     best = pl.run()

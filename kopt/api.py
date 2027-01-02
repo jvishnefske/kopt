@@ -16,6 +16,7 @@ import csv
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -29,6 +30,7 @@ import zipfile
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from pathlib import Path
 
 JOB_CMDS = ('place', 'route', 'run', 'verify')
 FORBIDDEN_FLAGS = ('--work', '--out', '--in-place', '--telemetry', '--json-report', '--fresh')
@@ -38,6 +40,23 @@ PATH_FLAGS = ('--config', '--plan', '--board')
 class InspectReq(BaseModel):
     project: str
     config: str | None = None
+
+
+# A footprint reference designator as the API takes it in bottom_allow (R1, U3, J_PWR1, TP2.1).
+REF_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.\-]*')
+
+
+def bottom_allow_rx(value):
+    """The API's bottom_allow, footprint references separated by `|`, as the pattern matching exactly those.
+
+    The CLI and kopt.toml take a regex or an @file there; a request takes neither, so a client can neither run a
+    pattern of its own on the server nor have it read a file."""
+    if not value:
+        return None
+    refs = value.split('|')
+    if not all(REF_RE.fullmatch(r) for r in refs):
+        raise HTTPException(422, 'bottom_allow: footprint references separated by |')
+    return '|'.join(re.escape(r) for r in refs)
 
 
 class VerifyReq(BaseModel):
@@ -84,7 +103,9 @@ class Gateway:
             raise HTTPException(400, f'{what} missing')
         rp = os.path.realpath(os.path.abspath(path))
         for r in self.roots:
-            if rp == r or rp.startswith(r + os.sep):
+            if rp == r:
+                return r
+            if rp.startswith(r + os.sep):
                 return rp
         raise HTTPException(403, f'{what} outside the allowed roots')
 
@@ -143,7 +164,8 @@ class Gateway:
             ctx = self.ctx(req.project, req.config, 'verify')
             board = self.confine(req.board, 'board') if req.board else None
             rep = V.verify(ctx.ws, board, ctx.cfg, gates=req.gates, erc=not req.no_erc, parity=not req.no_parity,
-                           edge_args=req.edge, side_rule=req.side, bottom_allow=req.bottom_allow, drc_ignore=req.drc_ignore)
+                           edge_args=req.edge, side_rule=req.side, bottom_allow=bottom_allow_rx(req.bottom_allow),
+                           drc_ignore=req.drc_ignore)
             return _jsonable(rep)
 
     def compare(self, req):
@@ -178,10 +200,11 @@ class Gateway:
         if req.cmd != 'verify':
             argv += ['--out', os.path.join(work, 'out')]
         argv += ['--json-report', os.path.join(work, 'report.json')]
-        log = open(os.path.join(work, 'log.txt'), 'w')
-        p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        # The child gets its own copy of the log's descriptor; ours is closed once it has started.
+        with open(os.path.join(work, 'log.txt'), 'w') as log:
+            p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.jobs[jid] = {'id': jid, 'cmd': req.cmd, 'project': project, 'args': args, 'work': work, 'proc': p,
-                          'started': time.time(), 'interrupted': False, 'log': log}
+                          'started': time.time(), 'interrupted': False}
         return {'id': jid}
 
     def job(self, jid):
@@ -200,17 +223,17 @@ class Gateway:
         bj = os.path.join(w, 'best.json')
         if os.path.exists(bj):
             try:
-                rec = json.load(open(bj))
+                rec = json.loads(Path(bj).read_text())
                 out['best'] = {'metrics': rec.get('metrics'), 'key': rec.get('key'), 'label': rec.get('label')}
             except json.JSONDecodeError:
-                pass
+                pass  # a best.json still being written is read on the next poll
         rp = os.path.join(w, 'report.json')
         if rc is not None and os.path.exists(rp):
-            rep = json.load(open(rp))
+            rep = json.loads(Path(rp).read_text())
             out['report'] = {k: rep[k] for k in ('metrics', 'gates', 'published') if k in rep}
         tj = os.path.join(w, 'trial.json')
         if os.path.exists(tj):
-            out['trial'] = json.load(open(tj)).get('id')
+            out['trial'] = json.loads(Path(tj).read_text()).get('id')
         out['board'] = self.board_path(jid) is not None
         return out
 
@@ -233,7 +256,7 @@ class Gateway:
             try:
                 os.killpg(j['proc'].pid, signal.SIGINT)        # like Ctrl-C: finish the slice, keep the best
             except ProcessLookupError:
-                pass
+                pass  # the job's process group has already exited
         return self.status(jid)
 
     def progress(self, jid, poll=0.25):
@@ -326,7 +349,7 @@ def create_app(roots=None, jobs_dir=None, max_jobs=2):
     @app.get('/jobs/{jid}/log', response_class=PlainTextResponse)
     def log(jid: str):
         p = os.path.join(gw.job(jid)['work'], 'log.txt')
-        return open(p).read()[-20000:] if os.path.exists(p) else ''
+        return Path(p).read_text()[-20000:] if os.path.exists(p) else ''
 
     @app.get('/jobs/{jid}/board')
     def board(jid: str):

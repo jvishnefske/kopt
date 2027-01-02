@@ -9,7 +9,6 @@ for t in b.GetTracks():
     pos = t.GetPosition()
     for p, ref in pads:
         if p.GetNetCode() == t.GetNetCode() and p.HitTest(pos) and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD:
-            fpside = 'B' if p.GetParentFootprint().GetLayer() == pcbnew.B_Cu else 'F'
             key = 'U1/U2' if ref in ('U1','U2') else 'other'
             c[key] += 1
             if key == 'other': refs[ref] += 1; sizes[f'{pcbnew.ToMM(t.GetWidth(pcbnew.F_Cu)):.3f}/{pcbnew.ToMM(t.GetDrillValue()):.3f}'] += 1

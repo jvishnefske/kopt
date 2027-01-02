@@ -80,7 +80,7 @@ def solve_sliced(model, budget, tick=60.0, em=None, phase='', workers=8, seed=0,
             try:
                 s.best_bound_callback = bb
             except Exception:
-                pass
+                pass  # this OR-Tools build has no best_bound_callback: run without bound updates
         watcher = None
         if stop is not None:
             import threading

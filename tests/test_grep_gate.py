@@ -2,6 +2,7 @@
 kopt/. Board specifics belong in kopt.toml / CLI flags / test data."""
 import os
 import re
+from pathlib import Path
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'kopt')
 # quoted designators like 'U1', "J10", 'R178', 'C12' (2+ letters allowed: 'FB1', 'MH3')
@@ -20,7 +21,7 @@ def _files():
 def test_no_board_literals():
     bad = []
     for p in _files():
-        for i, line in enumerate(open(p, encoding='utf-8'), 1):
+        for i, line in enumerate(Path(p).read_text(encoding='utf-8').splitlines(keepends=True), 1):
             s = line.split('#', 1)[0]
             for rx, why in ((DESIGNATOR, 'designator'), (NIX, 'nix store path'), (NETNAME, 'net name')):
                 if rx.search(s):
@@ -40,7 +41,7 @@ def test_scripts_no_board_paths():
         if not f.endswith('.py'):
             continue
         p = os.path.join(SCRIPTS, f)
-        for i, line in enumerate(open(p, encoding='utf-8'), 1):
+        for i, line in enumerate(Path(p).read_text(encoding='utf-8').splitlines(keepends=True), 1):
             for rx, why in ((HOME, 'home path'), (REX_PCB, 'rex.kicad_pcb'), (NIX, 'nix store path')):
                 if rx.search(line):
                     bad.append(f'scripts/{f}:{i}: {why}: {line.strip()[:100]}')
@@ -79,7 +80,7 @@ def test_tree_has_no_machine_paths_or_emails():
     bad = []
     for p in _tree_files():
         try:
-            lines = open(p, encoding='utf-8').readlines()
+            lines = Path(p).read_text(encoding='utf-8').splitlines(keepends=True)
         except UnicodeDecodeError:
             continue
         for i, line in enumerate(lines, 1):

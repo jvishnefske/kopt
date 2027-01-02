@@ -172,7 +172,6 @@ def build(job, hpwl_cap=None, phase='hpwl'):
             m.AddNoOverlap2D(ivs[s][0], ivs[s][1])
 
     # HPWL, linearised per net with min/max variables
-    terms = []
     hp = []
     for net in job['nets']:
         xs, ys = [], []
@@ -187,7 +186,6 @@ def build(job, hpwl_cap=None, phase='hpwl'):
         if w <= 0:
             continue
         for vals in (xs, ys):
-            consts = [v for v in vals if isinstance(v, int)]
             lo = m.NewIntVar(-big, big, 'lo'); hi = m.NewIntVar(-big, big, 'hi')
             for v in vals:
                 m.Add(lo <= v); m.Add(hi >= v)

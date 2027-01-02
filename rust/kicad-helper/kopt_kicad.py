@@ -18,6 +18,7 @@ Contract: the result is one line `KOPT-JSON <json>` on stdout (pcbnew may print 
 import json
 import os
 import sys
+from pathlib import Path
 
 HELPER_VERSION = 2
 
@@ -75,7 +76,7 @@ def op_apply(a):
     src, edits, out = a
     if not out.endswith('.kicad_pcb'):
         raise ValueError(f'output must be a .kicad_pcb path: {out}')
-    ed = json.load(open(edits))
+    ed = json.loads(Path(edits).read_text())
     if os.path.abspath(src) != os.path.abspath(out):
         shutil.copy(src, out)
     td = remove_teardrops(out, ed.get('rip_teardrops', []))
@@ -146,10 +147,11 @@ def main(argv):
         res = ops[argv[0]](argv[1:])
     except SystemExit:
         raise
-    except BaseException as e:  # noqa: BLE001
+    except Exception as e:
         import traceback
         _out({'error': f'{type(e).__name__}: {e}', 'trace': traceback.format_exc()[-2000:]}, 1)
-    _out(res)
+    else:
+        _out(res)
 
 
 if __name__ == '__main__':

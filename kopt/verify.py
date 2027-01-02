@@ -8,12 +8,12 @@ import collections
 import fnmatch
 import json
 import os
-import re
 import sys
 import xml.etree.ElementTree as ET
 
 from . import project as P
 from .config import rx
+from pathlib import Path
 
 GATES = ('drc', 'parity', 'erc', 'netlist', 'filters', 'edges', 'side', 'keepout', 'unrouted', 'overlaps')
 
@@ -25,7 +25,7 @@ def run_drc(pcb, out_json, parity=True):
     r = P.run_cli(args + [pcb])
     if not os.path.exists(out_json):
         raise RuntimeError(f'DRC failed: {r.stderr[-500:]}')
-    d = json.load(open(out_json))
+    d = json.loads(Path(out_json).read_text())
     hist = collections.Counter()
     sev = collections.Counter()
     for v in d.get('violations', []):
@@ -46,7 +46,7 @@ def run_erc(sch, out_json):
     r = P.run_cli(['sch', 'erc', '--format', 'json', '--severity-all', '-o', out_json, sch])
     if not os.path.exists(out_json):
         return {'error': r.stderr[-500:]}
-    d = json.load(open(out_json))
+    d = json.loads(Path(out_json).read_text())
     hist = collections.Counter()
     sev = collections.Counter()
     for sh in d.get('sheets', []):

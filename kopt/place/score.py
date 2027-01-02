@@ -10,8 +10,6 @@ written board (re-score guard), so the two agree except for float rounding.
   area       outline bbox area
   moved      footprints whose position / orientation / side changed vs the input
 """
-import copy
-import math
 
 import shapely
 

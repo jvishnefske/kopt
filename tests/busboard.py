@@ -1,5 +1,6 @@
 """Synthetic two-BGA bus board for the bus router tests."""
 import synth
+from pathlib import Path
 
 BGA = 'Package_BGA:BGA-121_9.0x9.0mm_Layout11x11_P0.8mm_Ball0.4mm_Pad0.35mm_NSMD'
 CFG = '''
@@ -30,5 +31,5 @@ def make(d, gap=20.0):
     classes = {'BUS': {'clearance': 0.1, 'track_width': 0.1, 'via_diameter': 0.4, 'via_drill': 0.2,
                        'diff_pair_width': 0.1, 'diff_pair_gap': 0.15, 'patterns': ['BUS_*']}}
     pro, pcb = synth.make_project(d, 'bus', (5, 2, 35, 22 + gap), parts, nets, classes, layers=4)
-    open(d + '/kopt.toml', 'w').write(CFG)
+    Path(d + '/kopt.toml').write_text(CFG)
     return pro, pcb

@@ -2509,7 +2509,7 @@ mod tests {
         assert_eq!(rep["zone_unrouted_after"]["GND"], json!(0), "{rep}");
         assert_eq!(rep["stats"]["v3_rip_1"], json!(1), "{rep}");
         assert_eq!(rep["ripped_nets"], json!(["SIG"]));
-        assert_eq!(ed.rip_uuids.len(), 10, "{:?}", ed.rip_uuids);
+        assert_eq!(ed.rip_uuids.len(), 10, "ripped track count");
         assert!(m2.tracks.iter().all(|t| t.net != "SIG"));
         // the new copper is exact-legal on the board without the ripped net
         let mut mm = m.clone();

@@ -12,7 +12,6 @@ between the input model and the re-extracted one (exit 1 on structural differenc
 """
 import argparse
 import json
-import math
 import os
 import sys
 
@@ -21,6 +20,7 @@ sys.path.insert(0, HERE)
 
 import pcbnew  # noqa: E402
 from kopt.safe_paths import checked_path  # noqa: E402
+from pathlib import Path
 
 
 def MM(v):
@@ -87,7 +87,7 @@ def materialise(m, out_dir, name, fill=True):
     write_pro(pro, name, m)
     dru = m.get('dru_text') or ''
     if dru:
-        open(stem + '.kicad_dru', 'w').write(dru)
+        Path(stem + '.kicad_dru').write_text(dru)
     b = pcbnew.NewBoard(pcb)
     b.SetCopperLayerCount(len(m['layers']))
     ds = b.GetDesignSettings()
@@ -375,7 +375,7 @@ def main():
     ap.add_argument('--extract')
     ap.add_argument('--compare', action='store_true')
     a = ap.parse_args()
-    m = json.load(open(checked_path(a.model)))
+    m = json.loads(Path(checked_path(a.model)).read_text())
     name = a.name or os.path.basename(a.model).split('.')[0]
     if os.path.basename(name) != name:
         raise SystemExit(f'--name {name}: a plain file name, not a path')
