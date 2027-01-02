@@ -35,7 +35,7 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / 'scripts'))
 
-from kopt.safe_paths import checked_path, checked_program  # noqa: E402
+from kopt.safe_paths import checked_path, checked_program, checked_seconds  # noqa: E402
 
 
 def key(r):
@@ -132,6 +132,7 @@ def main():
     import drc_diff
     cli = kicad_cli()
     out = Path(checked_path(a.out))
+    wall_limit = checked_seconds(a.wall)
     engine = checked_program(a.kopt_rs)
     writeback_engine = checked_program(a.writeback_kopt_rs) if a.writeback_kopt_rs else engine
     out.mkdir(parents=True, exist_ok=True)
@@ -193,7 +194,7 @@ def main():
                     cmd += ['--wrap', r.get('wrap') or 'std']
                 wall = next((e for e in r['events'] if e.get('event') == 'wall_cap'), None)
                 if r.get('budget_spec') is not None:
-                    cmd += ['--wall', f'{a.wall:g}']
+                    cmd += ['--wall', wall_limit]
                 rep = json.loads(sh(cmd))
                 row['rerun_hash_ok'] = rep['board_out'] == r['board_out']
                 row['wall_cap'] = wall is not None

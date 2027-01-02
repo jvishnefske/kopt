@@ -81,12 +81,13 @@ def lset(names, ids, extra=()):
 
 def materialise(m, out_dir, name, fill=True):
     os.makedirs(out_dir, exist_ok=True)
-    pcb = os.path.join(out_dir, name + '.kicad_pcb')
-    pro = os.path.join(out_dir, name + '.kicad_pro')
+    stem = checked_path(os.path.join(out_dir, name))
+    pcb = stem + '.kicad_pcb'
+    pro = stem + '.kicad_pro'
     write_pro(pro, name, m)
     dru = m.get('dru_text') or ''
     if dru:
-        open(os.path.join(out_dir, name + '.kicad_dru'), 'w').write(dru)
+        open(stem + '.kicad_dru', 'w').write(dru)
     b = pcbnew.NewBoard(pcb)
     b.SetCopperLayerCount(len(m['layers']))
     ds = b.GetDesignSettings()
@@ -245,7 +246,7 @@ def materialise(m, out_dir, name, fill=True):
     pcbnew.SaveBoard(pcb, b, True)
     write_pro(pro, name, m)        # SaveBoard may touch the project file; keep ours
     for junk in ('.kicad_prl',):
-        p = os.path.join(out_dir, name + junk)
+        p = stem + junk
         if os.path.exists(p):
             os.remove(p)
     return pcb
