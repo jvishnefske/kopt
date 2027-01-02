@@ -19,6 +19,7 @@
 //! | `[length]`, `[[length.group]]` | `kopt check length` / `kopt tune` rule groups (rule packs: `rules/*.toml`) |
 //! | `[tune]` | `kopt tune` (accordion / trombone tuner options) |
 //! | `[stackup]` | copper thickness per layer class (`preset = "jlc-6l"` = JLC06161H-3313: 1 oz outer, 0.5 oz inner); P4 |
+//! | `[decap]` | constrained decoupling-capacitor placement (`kopt place --decap`: BGA escape pockets kept free) |
 //! | `[[bus]]` | topology-aware bus routing (`kopt route --bus`: fly-by chains, point-to-point lanes, layers, stub limit) |
 //! | `[power]`, `[power.rails.<name>]` | power rails (net, source pads, loads, current, ΔT): `kopt check power`, `kopt power ..` (P4) |
 //! | `[check.power]`, `[check.bom]` | options of `kopt check power` / `kopt check bom` (P3b) |
@@ -125,10 +126,14 @@ pub struct RulesCfg {
     /// via of a derived array region: "minimum" (the board's smallest legal via; default, measured 2026-11-26) |
     /// "largest" (the largest that fits the pocket)
     pub derive_via: String,
+    /// the exact clearance check of new copper uses a region's `clearance` for copper wholly inside that region
+    /// (a BGA ball field whose `.kicad_dru` lowers the net-class clearance there); default off: net-class
+    /// clearances everywhere, as before
+    pub region_clearance: bool,
 }
 impl Default for RulesCfg {
     fn default() -> Self {
-        RulesCfg { dru_clearance: "netclass".into(), region: vec![], derive_regions: true, derive_perimeter: true, derive_via: "minimum".into() }
+        RulesCfg { dru_clearance: "netclass".into(), region: vec![], derive_regions: true, derive_perimeter: true, derive_via: "minimum".into(), region_clearance: false }
     }
 }
 
@@ -183,6 +188,8 @@ pub struct Config {
     pub side: SideCfg,
     /// `[[bus]]` (Rust bus router, [`BusCfg`]) or the legacy free-form `[bus.<name>]` tables
     pub bus: BusSection,
+    /// `[decap]`: constrained decoupling-capacitor placement (`kopt place --decap`, the `decap-place` stage)
+    pub decap: Option<DecapCfg>,
     pub length_groups: BTreeMap<String, Table>,
     pub placement: Table,
     #[serde(skip)]
@@ -264,6 +271,52 @@ impl Default for BusCfg {
     fn default() -> Self {
         BusCfg { name: String::new(), nets: None, topology: "fly-by".into(), chain: vec![], stub: 1.0, layers: None }
     }
+}
+
+/// `[decap]`: the `decap-place` stage (`kopt place --decap`): named decoupling capacitors moved to the nearest
+/// legal spot clear of a BGA's reserved escape pockets, with a short loop to their rail pads and their pads
+/// connected again by stubs or plane vias (never a via in a pad). Lengths in mm.
+#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct DecapCfg {
+    /// the capacitors to place (pattern on the reference; required)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub parts: Option<String>,
+    /// footprints whose rail pads the capacitors serve (pattern; required)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub ic: Option<String>,
+    /// nets whose balls' dog-bone pockets are reserved for escape vias (pattern; none: nothing reserved)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub reserve: Option<String>,
+    /// footprints with reserved pockets (pattern; default `ic`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub reserve_refs: Option<String>,
+    /// ground nets: the capacitor pad on one of them is not the rail pad (pattern; default `GND.*|VSS.*`)
+    #[serde(deserialize_with = "de_pattern")]
+    #[schemars(with = "Option<PatternSchema>")]
+    pub ground: Option<String>,
+    /// keep-out radius around a reserved pocket point (default 0.30: via radius + clearance)
+    pub pocket_r: Option<f64>,
+    /// rail pad to the nearest `ic` pad of its net at most this (default 6.0)
+    pub max_loop: Option<f64>,
+    /// search radius around the current position (default 8.0)
+    pub radius: Option<f64>,
+    /// candidate grid step (default 0.25)
+    pub step: Option<f64>,
+    /// new via [diameter, drill] (default: the net's via at the spot, a `[[rules.region]]` via inside a region)
+    pub via: Option<[f64; 2]>,
+    /// longest stub from a pad to own-net copper or to its new via (default 1.5)
+    pub stub_max: Option<f64>,
+    /// a new via's hole stays this far outside every pad (default 0.10; no via in pad)
+    pub vip_gap: Option<f64>,
+    /// also try the other quarter turns (default true)
+    pub rotate: Option<bool>,
+    /// width of the new stubs (default: the net's width at the pad, `[[rules.region]]` included)
+    pub stub_width: Option<f64>,
 }
 
 // ------------------------------------------------------------------------------------------- [fine_escape] (P1d)

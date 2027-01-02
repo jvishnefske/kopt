@@ -109,6 +109,7 @@ Options:
       --report <REPORT>              also write the placement report (moves, loops before / after, perimeter, usage) as JSON here
       --work <WORK>                  work directory (kept); default a temp dir removed on success
       --keep-work                    
+      --decap                        constrained decoupling-capacitor placement instead of the optimisation: the `[decap]` parts move to the nearest legal spot clear of the reserved BGA escape pockets, short loop to their rail, stubs / plane vias (the `decap-place` stage)
   -h, --help                         Print help
   -V, --version                      Print version
 ```

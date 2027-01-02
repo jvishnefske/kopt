@@ -2,6 +2,17 @@
 
 ## 0.2.0 (unreleased)
 
+### Constrained decoupling-capacitor placement
+
+- `kopt place --decap` with a `[decap]` section (the `decap-place` stage): named decoupling capacitors move to the
+  nearest legal spot clear of a BGA's reserved escape pockets (the dog-bone via spots of the `reserve` nets), with
+  the rail pad within `max_loop` of the IC's rail pads, and every pad reconnected by a stub to own-net copper or a
+  new via beside the pad into its plane (in a free ball-field pocket or on rings; never a via in a pad). The side
+  never changes. Off without the section.
+- `[rules] region_clearance = true`: the exact check of new copper uses a `[[rules.region]]`'s `clearance` for copper
+  wholly inside the region (a `.kicad_dru` that lowers the Power class clearance in a BGA courtyard, as imx6 rex's
+  "bga: ball-field clearance 0.09 mm"). Off by default: net-class clearances everywhere, as before.
+
 ### Two-way length matching
 
 - `kopt tune --shorten` (or `[tune] shorten = true`): before meandering, every member more than its group's

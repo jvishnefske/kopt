@@ -74,6 +74,11 @@ pub struct PlaceArgs {
     pub work: Option<PathBuf>,
     #[arg(long)]
     pub keep_work: bool,
+    /// constrained decoupling-capacitor placement instead of the optimisation: the `[decap]` parts move to the
+    /// nearest legal spot clear of the reserved BGA escape pockets, short loop to their rail, stubs / plane vias
+    /// (the `decap-place` stage)
+    #[arg(long)]
+    pub decap: bool,
 }
 
 /// The config with the command's flags over `[place]`.
@@ -123,7 +128,9 @@ pub fn run(g: &Global, a: PlaceArgs) -> anyhow::Result<i32> {
     let wall = a.time.or(cfg.route.wall);
     let seed = a.seed.unwrap_or(cfg.route.seed);
     let spec = BudgetSpec::parse(&budget_s)?;
-    let entry = registry().get("place-opt").ok_or_else(|| anyhow::anyhow!("the place-opt stage is not registered"))?;
+    let name = if a.decap { "decap-place" } else { "place-opt" };
+    anyhow::ensure!(!a.decap || cfg.decap.is_some(), "--decap needs a [decap] section in kopt.toml");
+    let entry = registry().get(name).ok_or_else(|| anyhow::anyhow!("the {name} stage is not registered"))?;
     let target = out_target(&board, a.no_apply, a.in_place, a.out.as_ref(), a.force)?;
 
     let k = kicad(g, &cfg);
@@ -138,11 +145,15 @@ pub fn run(g: &Global, a: PlaceArgs) -> anyhow::Result<i32> {
     let units = spec.units_of(&b);
 
     let p = crate::placement::PlaceParams::new(&cfg)?;
-    say(g, format!("place: place-opt, max_move {} mm, extra_space {}, rotate {}, budget {budget_s} = {units} units, seed {seed}", p.max_move, p.extra_space, p.rotate));
+    if a.decap {
+        say(g, format!("place: decap-place ([decap] parts {}), budget {budget_s} = {units} units", cfg.decap.as_ref().and_then(|d| d.parts.clone()).unwrap_or_default()));
+    } else {
+        say(g, format!("place: place-opt, max_move {} mm, extra_space {}, rotate {}, budget {budget_s} = {units} units, seed {seed}", p.max_move, p.extra_space, p.rotate));
+    }
     let rc = RunCfg { cfg: Arc::new(cfg.clone()), budget: units, wall_s: wall, never_worse: NeverWorse::Soft };
     let ir = Arc::new(IrCache::new());
     let (rec, out_b, _raw) = arena::run_one(entry, &stem, &b, seed, &rc, &ir);
-    anyhow::ensure!(!rec.failed, "the place-opt run failed: {:?}", rec.events);
+    anyhow::ensure!(!rec.failed, "the {name} run failed: {:?}", rec.events);
 
     let pr = crate::placement::report(b.model(), out_b.model(), &cfg)?;
     say(g, format!("place: {} in {:.1} s", summary_line(&pr), rec.wall_s));
@@ -151,7 +162,14 @@ pub fn run(g: &Global, a: PlaceArgs) -> anyhow::Result<i32> {
     }
     let text = pr["text"].as_str().unwrap_or("").to_string();
     let stage_events: Vec<&serde_json::Value> = rec.log.iter().filter(|e| e["event"] == json!("place")).collect();
-    let rep = json!({"status": "ok", "board": board.display().to_string(), "preset": "place", "entry": "place-opt", "budget": budget_s, "units": units, "used": rec.used, "seed": seed, "wall": wall,
+    if a.decap {
+        for e in &stage_events {
+            for pt in e["kv"]["parts"].as_array().into_iter().flatten() {
+                say(g, format!("decap: {pt}"));
+            }
+        }
+    }
+    let rep = json!({"status": "ok", "board": board.display().to_string(), "preset": "place", "entry": name, "budget": budget_s, "units": units, "used": rec.used, "seed": seed, "wall": wall,
         "board_in": rec.board_in, "board_out": rec.board_out, "route_s": rec.wall_s, "illegal": rec.score.illegal, "place": pr, "stage": stage_events});
     let d = Deliver { target, in_place: a.in_place, force: a.force, emit_edits: a.emit_edits.clone(), no_apply: a.no_apply, no_gate: a.no_gate, repair: 0, revert_only: true };
     let (code, rep) = deliver(g, &d, &cfg, &k, work, &board, &stem, &staged_in, &b, &kraw, out_b.model(), None, seed, rep, t0)?;
