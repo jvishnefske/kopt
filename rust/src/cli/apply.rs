@@ -126,11 +126,6 @@ pub fn run_edit(g: &Global, e: &EditArgs, spec: &EditSpec, op: &mut dyn FnMut(&O
     let mut rounds = vec![];
     for round in 0..=spec.repair {
         staged_out = stage(&board, None, &work.path(&format!("out{round}")), &stem, false)?;
-        // the copy keeps the input's mode: a read-only input must still give a writable staged board
-        let mut perm = std::fs::metadata(&staged_out)?.permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        perm.set_readonly(false);
-        std::fs::set_permissions(&staged_out, perm)?;
         let res = op(&OpIn { staged_in: &staged_in, out: &staged_out, ctx: &ctx, work: &work.dir, round, freeze: &freeze })?;
         rep["op"] = res;
         if !spec.nofill {

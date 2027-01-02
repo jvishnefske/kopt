@@ -14,8 +14,13 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from kopt.safe_paths import checked_path, checked_program  # noqa: E402
 
 NET_ITEM = re.compile(r"^(Via|Track) \[(.*?)\]")
 TRACK_LEN = re.compile(r"length ([0-9.]+) mm")
@@ -55,20 +60,22 @@ def main():
     ap.add_argument("--max-iter", type=int, default=10)
     a = ap.parse_args()
 
-    out = Path(a.out_dir)
+    board, edits = Path(checked_path(a.board)), Path(checked_path(a.edits))
+    bridge_dir, cli = checked_path(a.bridge_dir), checked_program(a.kicad_cli)
+    out = Path(checked_path(a.out_dir))
     out.mkdir(parents=True, exist_ok=True)
     for ext in (".kicad_pro", ".kicad_dru"):
-        src = Path(a.board).with_suffix(ext)
+        src = board.with_suffix(ext)
         if src.exists():
-            shutil.copy(src, out / (Path(a.board).stem + ext))
-    ed = json.loads(Path(a.edits).read_text())
+            shutil.copy(src, out / (board.stem + ext))
+    ed = json.loads(edits.read_text())
     ripped = {}
     for it in range(a.max_iter):
-        pcb = out / Path(a.board).name
+        pcb = out / board.name
         edf = out / f"edits_{it}.json"
         edf.write_text(json.dumps(ed))
-        apply(a.bridge_dir, a.board, edf, pcb)
-        viol = drc(a.kicad_cli, pcb)
+        apply(bridge_dir, board, edf, pcb)
+        viol = drc(cli, pcb)
         bad = flagged_nets(viol)
         errs = sum(1 for v in viol if v["severity"] == "error")
         print(f"iter {it}: routes={len(ed['routes'])} errors={errs} nets_with_new_copper_errors={len(bad)}")
@@ -81,7 +88,7 @@ def main():
         print("max iterations reached")
     (out / "ripped_nets.json").write_text(json.dumps(sorted(ripped)))
     (out / "final_edits.json").write_text(json.dumps(ed))
-    print(f"ripped {len(ripped)} nets; final routes {len(ed['routes'])}; output {out / Path(a.board).name}")
+    print(f"ripped {len(ripped)} nets; final routes {len(ed['routes'])}; output {out / board.name}")
     return 0
 
 

@@ -28,8 +28,10 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ab_test  # noqa: E402
+from kopt.safe_paths import checked_path, checked_program  # noqa: E402
 
 PATIENCE = 3
 
@@ -45,7 +47,6 @@ KNOBS = {
 
 
 def load(p, default):
-    p = Path(p)
     return json.loads(p.read_text()) if p.exists() else default
 
 
@@ -152,16 +153,18 @@ def main():
     ap.add_argument("--rng-seed", type=int, default=1)
     a = ap.parse_args()
 
-    state = load(a.state, None)
+    state_file, design = Path(checked_path(a.state)), checked_path(a.design)
+    model, best_bin = checked_path(a.model), checked_program(a.best_bin)
+    state = load(state_file, None)
     if state is None:
         base_flags = shlex.split(a.best_flags)
         kn = flags_to_knobs(base_flags)
         state = {"started": datetime.datetime.now().isoformat(timespec="seconds"), "max_hours": a.hours,
-                 "best": {"label": "initial", "binary": a.best_bin, "flags": base_flags}, "best_metrics": None,
+                 "best": {"label": "initial", "binary": best_bin, "flags": base_flags}, "best_metrics": None,
                  "history": [], "tried": [key(kn)], "done": False, "stop": None}
     rng = random.Random(a.rng_seed + len(state["history"]))
     common = shlex.split(a.common)
-    out_dir = Path(a.out_dir)
+    out_dir = Path(checked_path(a.out_dir))
 
     while True:
         now = datetime.datetime.now()
@@ -180,15 +183,15 @@ def main():
         cand_flags = knobs_to_flags(cand_kn, non_knob_flags(best['flags']))
         state["tried"].append(key(cand_kn))
         try:
-            res = ab_test.run_ab(a.model, (best["binary"], best["flags"]), (best["binary"], cand_flags),
+            res = ab_test.run_ab(model, (best["binary"], best["flags"]), (best["binary"], cand_flags),
                                  common, a.seeds, a.time_limit, a.par, out_dir / f"c{len(state['history']) + 1}",
                                  base_cache=out_dir / "basecache")
         except Exception as e:  # stop, do not skip: a silent skip would hide a broken harness
             state["done"], state["stop"] = True, f"A/B harness error: {e!r}"
-            Path(a.state).write_text(json.dumps(state, indent=1))
+            state_file.write_text(json.dumps(state, indent=1))
             break
         md = ab_test.markdown(label, res, (best["binary"], best["flags"]), (best["binary"], cand_flags), common)
-        with open(a.design, "a") as f:
+        with open(design, "a") as f:
             f.write("\n" + md)
         if res["accept"]:
             state["best"] = {"label": label, "binary": best["binary"], "flags": cand_flags}
@@ -197,10 +200,10 @@ def main():
             state["best_metrics"] = {s["metric"]: s["median_base"] for s in res["stats"]}
         state["history"].append({"label": label, "accept": res["accept"], "sig_better": sig_better(res),
                                  "at": datetime.datetime.now().isoformat(timespec="seconds")})
-        Path(a.state).write_text(json.dumps(state, indent=1))
+        state_file.write_text(json.dumps(state, indent=1))
         print(f"{label} -> {'ACCEPT' if res['accept'] else 'REJECT'}  best={state['best']['label']} "
               f"{state['best_metrics']}", flush=True)
-    Path(a.state).write_text(json.dumps(state, indent=1))
+    state_file.write_text(json.dumps(state, indent=1))
     print(f"STATUS: stop {state['stop']}", flush=True)
     return 0
 

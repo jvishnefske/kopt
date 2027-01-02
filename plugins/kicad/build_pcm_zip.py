@@ -113,13 +113,21 @@ def package_files():
                 yield full, os.path.relpath(full, HERE).replace(os.sep, "/")
 
 
+def plain_version(text: str) -> str:
+    """The PCM version (`1`, `1.2` or `1.2.3`) rebuilt from its numbers, so it is safe in a file name."""
+    parts = [int(p) for p in text.split(".")]
+    if len(parts) > 3 or min(parts) < 0:
+        raise ValueError(f"not a PCM version: {text!r}")
+    return ".".join(str(p) for p in parts)
+
+
 def build() -> str:
     with open(os.path.join(HERE, "metadata.json"), encoding="utf-8") as f:
         meta = json.load(f)
     for v in meta["versions"]:
         for k in ("download_url", "download_sha256", "download_size", "install_size"):
             v.pop(k, None)  # repository-only keys
-    ver = meta["versions"][0]["version"]
+    ver = plain_version(meta["versions"][0]["version"])
     out = os.path.join(HERE, "dist", f"kopt-kicad-{ver}.zip")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     install = 0

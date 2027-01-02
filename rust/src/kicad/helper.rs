@@ -11,7 +11,7 @@ use std::process::Command;
 use super::locate::KicadPython;
 
 /// Embedded files: (relative path in the helper dir, contents).
-pub const FILES: [(&str, &str); 13] = [
+pub const FILES: [(&str, &str); 14] = [
     ("kopt_kicad.py", include_str!("../../kicad-helper/kopt_kicad.py")),
     ("kopt_power.py", include_str!("../../kicad-helper/kopt_power.py")),
     ("kopt_power_edit.py", include_str!("../../kicad-helper/kopt_power_edit.py")),
@@ -25,6 +25,7 @@ pub const FILES: [(&str, &str); 13] = [
     ("kopt/project.py", include_str!("../../../kopt/project.py")),
     ("kopt/connectivity.py", include_str!("../../../kopt/connectivity.py")),
     ("kopt/rs_bridge.py", include_str!("../../../kopt/rs_bridge.py")),
+    ("kopt/safe_paths.py", include_str!("../../../kopt/safe_paths.py")),
 ];
 
 /// The helper protocol version this binary speaks (`HELPER_VERSION` in kopt_kicad.py).

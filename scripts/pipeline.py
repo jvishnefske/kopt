@@ -19,6 +19,7 @@ import argparse
 import json
 import shlex
 import shutil
+import string
 import subprocess
 import sys
 import time
@@ -26,6 +27,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
+
+from kopt.safe_paths import checked_path, checked_program  # noqa: E402
+
+# options of a tool run that this script sets itself: a stage may not redirect them
+OWN_FLAGS = ('--model', '--config', '--out', '--report', '--work')
+# how an option (`--name`), a value or a negative number starts
+FLAG_STARTS = ('--', './', *string.ascii_letters, *string.digits, *(f'-{d}' for d in string.digits))
 
 
 def kicad_unrouted(pcb):
@@ -47,6 +55,21 @@ def copy_project(board, dst_dir, proj_from):
     return out
 
 
+def stage_flags(text):
+    """the option list of a `--stage`: tuning options and their values only"""
+    out = []
+    for tok in shlex.split(text):
+        if tok.startswith('/'):
+            out.append(checked_path(tok))
+            continue
+        if not tok.startswith(FLAG_STARTS):
+            raise SystemExit(f'--stage: {tok!r} is neither an option nor a plain value')
+        if tok.split('=')[0] in OWN_FLAGS:
+            raise SystemExit(f'--stage: {tok} is set by the pipeline itself')
+        out.append(tok)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--board', required=True)
@@ -57,17 +80,18 @@ def main():
     ap.add_argument('--keep-if-drops', action='store_true')
     a = ap.parse_args()
     from kopt import rs_bridge, project
-    out = Path(a.out_dir).resolve()
+    out = Path(checked_path(a.out_dir))
     out.mkdir(parents=True, exist_ok=True)
-    live = Path(a.board).resolve()
+    live = Path(checked_path(a.board))
+    engine, config = checked_program(a.bin), checked_path(a.config)
+    stages = [(kind, stage_flags(flags)) for kind, _, flags in (st.partition(':') for st in a.stage)]
     cur = copy_project(live, out / '0_start', live)
     count = kicad_unrouted(cur)
     log = [{'stage': 0, 'kind': 'start', 'kicad_unrouted': count, 'board': str(cur)}]
     print(f'start: kicad unrouted {count}', flush=True)
     # (board, count) the open group started from; None outside a group
     group = None
-    for i, st in enumerate(a.stage, 1):
-        kind, _, flags = st.partition(':')
+    for i, (kind, flags) in enumerate(stages, 1):
         kind = kind.strip()
         tentative = kind.endswith('+')
         kind = kind.rstrip('+')
@@ -80,12 +104,12 @@ def main():
         model = d / 'model.json'
         rs_bridge.export_model(str(src), str(model))
         edits = d / 'edits.json'
-        cmd = [a.bin, kind, '--model', str(model), '--config', a.config]
+        cmd = [engine, kind, '--model', str(model), '--config', config]
         if kind == 'place':
             cmd += ['--out', str(edits), '--report', str(d / 'report.json')]
         else:
             cmd += ['--work', str(d / 'work'), '--out', str(edits), '--quiet', '--no-telemetry']
-        cmd += shlex.split(flags)
+        cmd += flags
         t0 = time.time()
         p = subprocess.run(cmd, capture_output=True, text=True)
         wall = round(time.time() - t0, 1)
@@ -97,7 +121,7 @@ def main():
         c1 = kicad_unrouted(res)
         ref = group[1] if group is not None else count
         keep = tentative or (c1 < ref) or not a.keep_if_drops
-        rec = {'stage': i, 'kind': kind + ('+' if tentative else ''), 'flags': flags.strip(), 'wall_s': wall, 'applied': applied, 'kicad_before': count,
+        rec = {'stage': i, 'kind': kind + ('+' if tentative else ''), 'flags': shlex.join(flags), 'wall_s': wall, 'applied': applied, 'kicad_before': count,
                'kicad_unrouted': c1, 'kept': keep, 'tentative': tentative, 'judged_against': ref, 'board': str(res)}
         if kind == 'route':
             rec['router_metrics'] = json.loads(edits.read_text()).get('metrics')

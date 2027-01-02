@@ -27,6 +27,7 @@ sys.path.insert(0, str(HERE / 'scripts'))
 
 import drc_diff  # noqa: E402
 import handoff  # noqa: E402
+from kopt.safe_paths import checked_path, checked_program  # noqa: E402
 
 
 def stage(board, d):
@@ -87,13 +88,13 @@ def main():
     ap.add_argument('--keep', action='store_true', help='keep the refilled copies and DRC reports next to --out')
     a = ap.parse_args()
     from kopt.project import kicad_cli
-    cli = a.kicad_cli or kicad_cli()
-    out = Path(a.out).resolve()
+    cli = checked_program(a.kicad_cli or kicad_cli())
+    out = Path(checked_path(a.out))
     root = Path(tempfile.mkdtemp(prefix='truth-', dir=str(out.parent)))
     try:
-        res, drc_b = score(a.board, root / 'board', cli)
+        res, drc_b = score(checked_path(a.board), root / 'board', cli)
         if a.base:
-            base, drc_a = score(a.base, root / 'base', cli)
+            base, drc_a = score(checked_path(a.base), root / 'base', cli)
             sa, _, _ = drc_diff.sigs(str(drc_a))
             sb, _, _ = drc_diff.sigs(str(drc_b))
             new, gone = sb - sa, sa - sb

@@ -4,19 +4,20 @@
 //! tracks' own capsules (the copper that was legal before) and capsules of min(rule width, cap) minus other-net zone
 //! outlines (+ gap). Zones get distinct priorities from `prio0`, solid pads, islands removed; the tracks are deleted
 //! by text edit (E48).
+use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::edit::Freeze;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Opts {
     pub cap_outer: f64,
     pub cap_inner: f64,
     pub prio0: i64,
     pub gap: f64,
-    /// zone names (regex) the strips may overlap instead of avoiding (a background plane of lower priority)
-    pub carve: Option<String>,
+    /// zone names the strips may overlap instead of avoiding (a background plane of lower priority)
+    pub carve: Option<Regex>,
 }
 
 impl Default for Opts {
@@ -25,11 +26,38 @@ impl Default for Opts {
     }
 }
 
-/// The helper job (`kopt_power_edit.op_power_strips`); `want`: uuid -> rule minimum of the violating tracks.
-pub fn job(want: &BTreeMap<String, Option<f64>>, o: &Opts, freeze: &[Freeze]) -> Value {
+/// The names in the board text that `re` matches, for the helper to look zones up in: the pattern itself never leaves
+/// this process, whose regex engine runs in linear time. Every `(name "...")` is a candidate (only zones are looked
+/// up), and so is the empty name of an unnamed zone.
+fn carve_names(re: &Regex, board: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::from([String::new()]);
+    for tail in board.split("(name \"").skip(1) {
+        let mut name = String::new();
+        let mut chars = tail.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => break,
+                '\\' => match chars.next() {
+                    Some('n') => name.push('\n'),
+                    Some(e) => name.push(e),
+                    None => break,
+                },
+                _ => name.push(c),
+            }
+        }
+        names.insert(name);
+    }
+    names.retain(|n| re.is_match(n));
+    names
+}
+
+/// The helper job (`kopt_power_edit.op_power_strips`); `want`: uuid -> rule minimum of the violating tracks, `board`:
+/// the text of the board the job runs on.
+pub fn job(want: &BTreeMap<String, Option<f64>>, o: &Opts, freeze: &[Freeze], board: &str) -> Value {
+    let carve = o.carve.as_ref().map(|re| carve_names(re, board)).unwrap_or_default();
     json!({
         "want": want,
-        "cap_outer": o.cap_outer, "cap_inner": o.cap_inner, "prio0": o.prio0, "gap": o.gap, "carve": o.carve,
+        "cap_outer": o.cap_outer, "cap_inner": o.cap_inner, "prio0": o.prio0, "gap": o.gap, "carve": carve,
         "prefix": "KOPT_STRIP",
         "freeze": freeze.iter().map(Freeze::json).collect::<Vec<_>>(),
     })
@@ -56,12 +84,18 @@ mod tests {
         let mut w = BTreeMap::new();
         w.insert("u1".to_string(), Some(2.77));
         w.insert("u2".to_string(), None);
-        let j = job(&w, &Opts { carve: Some("^PWR_PLANE_L4$".into()), ..Opts::default() }, &[]);
+        let board = r#"(zone (net "+A") (name "PWR_PLANE_L4")) (zone (name "PWR_PLANE_L40")) (zone (name "A \"B\" \\C"))"#;
+        let o = |re: &str| Opts { carve: Some(Regex::new(re).unwrap()), ..Opts::default() };
+        let j = job(&w, &o("^PWR_PLANE_L4$"), &[], board);
         assert_eq!(j["want"]["u1"], 2.77);
         assert!(j["want"]["u2"].is_null());
         assert_eq!(j["cap_outer"], 3.4);
         assert_eq!(j["prio0"], 40);
-        assert_eq!(j["carve"], "^PWR_PLANE_L4$");
+        assert_eq!(j["carve"], json!(["PWR_PLANE_L4"]));
+        assert_eq!(job(&w, &o("B\""), &[], board)["carve"], json!(["A \"B\" \\C"]));
+        // an unnamed zone has the empty name; no --carve avoids every zone
+        assert_eq!(job(&w, &o("^$"), &[], board)["carve"], json!([""]));
+        assert_eq!(job(&w, &Opts::default(), &[], board)["carve"], json!([]));
         let r = json!({"strips": [{"net": "+A", "segs": 2, "length": 1.5}, {"net": "+A", "segs": 1, "length": 0.5}, {"net": "+B", "segs": 4, "length": 3.0}]});
         let p = per_net(&r);
         assert_eq!(p["+A"], (2, 3, 2.0));

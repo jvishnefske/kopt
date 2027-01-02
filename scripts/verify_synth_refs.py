@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE / 'scripts'))
 
 import handoff  # noqa: E402
 import model_to_board  # noqa: E402
+from kopt.safe_paths import checked_path  # noqa: E402
 
 IGNORE = {'lib_footprint_issues', 'lib_footprint_mismatch', 'silk_over_copper', 'silk_overlap', 'silk_edge_clearance',
           'text_height', 'text_thickness', 'missing_courtyard'}
@@ -31,9 +32,10 @@ def main():
     a = ap.parse_args()
     from kopt.project import kicad_cli
     cli = kicad_cli()
-    work = Path(a.work or tempfile.mkdtemp(prefix='verify-synth-'))
+    out = Path(checked_path(a.out))
+    work = Path(checked_path(a.work or tempfile.mkdtemp(prefix='verify-synth-')))
     res = []
-    for ref in sorted(Path(a.dir).rglob('*.ref.json')):
+    for ref in sorted(Path(checked_path(a.dir)).rglob('*.ref.json')):
         name = ref.name[:-len('.ref.json')]
         m = json.loads(ref.read_text())
         pcb = Path(model_to_board.materialise(m, str(work / name), 'syn'))
@@ -43,7 +45,7 @@ def main():
                'unconnected': len(d.get('unconnected_items', []))}
         res.append(rec)
         print(json.dumps(rec), flush=True)
-        Path(a.out).write_text(json.dumps(res, indent=1))
+        out.write_text(json.dumps(res, indent=1))
     bad = [r for r in res if r['copper_violations'] or r['unconnected']]
     print(f'{len(res)} references, {len(bad)} with KiCad copper violations or unconnected items')
 

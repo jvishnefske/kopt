@@ -20,6 +20,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
 import pcbnew  # noqa: E402
+from kopt.safe_paths import checked_path  # noqa: E402
+
 
 def MM(v):
     """mm -> nm, rounded (pcbnew.FromMM truncates: 16.4 mm became 16399999 nm)"""
@@ -372,15 +374,17 @@ def main():
     ap.add_argument('--extract')
     ap.add_argument('--compare', action='store_true')
     a = ap.parse_args()
-    m = json.load(open(a.model))
+    m = json.load(open(checked_path(a.model)))
     name = a.name or os.path.basename(a.model).split('.')[0]
-    pcb = materialise(m, a.out_dir, name, fill=not a.no_fill)
+    if os.path.basename(name) != name:
+        raise SystemExit(f'--name {name}: a plain file name, not a path')
+    pcb = materialise(m, checked_path(a.out_dir), name, fill=not a.no_fill)
     print('wrote', pcb)
     if a.extract or a.compare:
         from kopt import model as M
         e = M.extract(pcb)
         if a.extract:
-            M.save(e, a.extract)
+            M.save(e, checked_path(a.extract))
         if a.compare:
             diffs, info = compare(m, e)
             kinds = {}

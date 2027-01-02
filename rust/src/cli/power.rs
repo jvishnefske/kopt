@@ -224,10 +224,8 @@ fn run_widen(g: &Global, a: WidenArgs) -> anyhow::Result<i32> {
 }
 
 fn run_strips(g: &Global, a: StripsArgs) -> anyhow::Result<i32> {
-    let o = strips::Opts { cap_outer: a.cap_outer, cap_inner: a.cap_inner, prio0: a.prio0, gap: a.gap, carve: a.carve.clone() };
-    if let Some(c) = &o.carve {
-        regex::Regex::new(c).map_err(|e| anyhow::anyhow!("--carve {c}: {e}"))?;
-    }
+    let carve = a.carve.as_deref().map(|c| regex::Regex::new(c).map_err(|e| anyhow::anyhow!("--carve {c}: {e}"))).transpose()?;
+    let o = strips::Opts { cap_outer: a.cap_outer, cap_inner: a.cap_inner, prio0: a.prio0, gap: a.gap, carve };
     let spec = EditSpec { command: "power strips", allow_types: &["track_width"], nofill: false, repair: a.repair };
     let mut op = |i: &super::apply::OpIn| -> anyhow::Result<Value> {
         // the KiCad DRC of the staged input (the gate's base report) names the violating tracks
@@ -235,7 +233,7 @@ fn run_strips(g: &Global, a: StripsArgs) -> anyhow::Result<i32> {
         let want = edit::track_width_want(&i.ctx.drc(Which::Base)?);
         say(g, format!("strips: {} track_width tracks", want.len()));
         let job = i.work.join(format!("strips{}.json", i.round));
-        write_json(&job, &strips::job(&want, &o, i.freeze))?;
+        write_json(&job, &strips::job(&want, &o, i.freeze, &std::fs::read_to_string(i.staged_in)?))?;
         i.ctx.kicad.helper()?.call("power_strips", &[i.staged_in, &job, i.out])
     };
     let (rep, code) = run_edit(g, &a.e, &spec, &mut op)?;

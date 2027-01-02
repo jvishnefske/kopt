@@ -32,6 +32,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
+from kopt.safe_paths import checked_path, checked_program  # noqa: E402
+
 
 def drc(cli, pcb):
     out = pcb.parent / 'drc.json'
@@ -99,10 +101,12 @@ def main():
     ap.add_argument('--max-move', type=float, default=1.0)
     ap.add_argument('--movable', default=r'^(C|R|L|FB|D|TP)\d+$')
     a = ap.parse_args()
-    live = Path(a.live).resolve()
-    out = Path(a.out_dir).resolve()
+    live = Path(checked_path(a.live))
+    final = Path(checked_path(a.final))
+    out = Path(checked_path(a.out_dir))
+    cli = checked_program(a.kicad_cli)
     boards = {}
-    for tag, src in (('live', live), ('final', Path(a.final).resolve())):
+    for tag, src in (('live', live), ('final', final)):
         d = out / tag
         d.mkdir(parents=True, exist_ok=True)
         for ext in ('.kicad_pro', '.kicad_dru'):
@@ -111,7 +115,7 @@ def main():
                 shutil.copy(s, d / (live.stem + ext))
         shutil.copy(src, d / live.name)
         boards[tag] = d / live.name
-    rep = {'live': str(live), 'final': str(Path(a.final).resolve())}
+    rep = {'live': str(live), 'final': str(final)}
     # info before the DRC run (kicad-cli --refill-zones does not save, but keep the order explicit)
     info0, e0 = board_info(boards['live'])
     info1, e1 = board_info(boards['final'])
@@ -120,8 +124,8 @@ def main():
     u0, per0 = unrouted(boards['live'])
     u1, per1 = unrouted(boards['final'])
     rep['unrouted'] = {'live': u0, 'final': u1, 'max': a.max_unrouted, 'nets_live': len(per0), 'nets_final': len(per1)}
-    d0, s0, sev0, typ0 = drc(a.kicad_cli, boards['live'])
-    d1, s1, sev1, typ1 = drc(a.kicad_cli, boards['final'])
+    d0, s0, sev0, typ0 = drc(cli, boards['live'])
+    d1, s1, sev1, typ1 = drc(cli, boards['final'])
     new = s1 - s0
     gone = s0 - s1
     rep['drc'] = {'live': dict(sev0), 'final': dict(sev1), 'new': sum(new.values()), 'gone': sum(gone.values()),
@@ -131,12 +135,12 @@ def main():
                   'new_violations': [{'severity': k[0], 'type': k[1], 'items': list(k[2]), 'n': c} for k, c in new.items()]}
     # position file
     pos = out / 'final' / 'pos.csv'
-    subprocess.run([a.kicad_cli, 'pcb', 'export', 'pos', '--format', 'csv', '--units', 'mm', '--side', 'both', '--output', str(pos), str(boards['final'])],
+    subprocess.run([cli, 'pcb', 'export', 'pos', '--format', 'csv', '--units', 'mm', '--side', 'both', '--output', str(pos), str(boards['final'])],
                    check=False, capture_output=True)
     allow_re = a.bottom_allow
     if allow_re is None and a.config:
         import tomllib
-        allow_re = tomllib.loads(Path(a.config).read_text()).get('gate', {}).get('bottom_allow')
+        allow_re = tomllib.loads(Path(checked_path(a.config)).read_text()).get('gate', {}).get('bottom_allow')
     allow_re = allow_re or ''
     live_bottom = {r for r, v in (info0 or {}).get('footprints', {}).items() if v[2] == 'B'} if a.bottom_allow_current else set()
     allow_rx = re.compile(f'^(?:{allow_re})$') if allow_re else None

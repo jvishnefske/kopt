@@ -23,6 +23,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
+from kopt.safe_paths import checked_path, checked_program  # noqa: E402
+
 
 def drc(cli, pcb):
     out = pcb.parent / (pcb.stem + '.drc.json')
@@ -54,8 +56,9 @@ def main():
     ap.add_argument('--max-unrouted', type=int, default=0)
     a = ap.parse_args()
     from kopt import rs_bridge, project
-    board = Path(a.board).resolve()
-    out = Path(a.out_dir).resolve()
+    board = Path(checked_path(a.board))
+    out = Path(checked_path(a.out_dir))
+    cli = checked_program(a.kicad_cli)
     (out / 'orig').mkdir(parents=True, exist_ok=True)
     for ext in ('.kicad_pro', '.kicad_dru'):
         src = board.with_suffix(ext)
@@ -65,11 +68,11 @@ def main():
     orig = out / 'orig' / board.name
     shutil.copy(board, orig)
     res = out / board.name
-    applied = rs_bridge.apply_edits(str(orig), a.edits, str(res))
+    applied = rs_bridge.apply_edits(str(orig), checked_path(a.edits), str(res))
     project.fill_zones(str(res))
     u0, u1 = unrouted(orig), unrouted(res)
-    d0, s0, sev0 = drc(a.kicad_cli, orig)
-    d1, s1, sev1 = drc(a.kicad_cli, res)
+    d0, s0, sev0 = drc(cli, orig)
+    d1, s1, sev1 = drc(cli, res)
     new = s1 - s0
     new_err = sum(c for k, c in new.items() if k[0] == 'error')
     p = subprocess.run([sys.executable, '-c', 'import sys, pcbnew; b = pcbnew.LoadBoard(sys.argv[1]); '

@@ -7,6 +7,11 @@ scripts/handoff.py does, e.g. the live board against the final board of a two-st
 import collections
 import json
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from kopt.safe_paths import checked_path  # noqa: E402
 
 
 def sigs(path):
@@ -20,8 +25,8 @@ def sigs(path):
 
 
 def main():
-    a, sa, ua = sigs(sys.argv[1])
-    b, sb, ub = sigs(sys.argv[2])
+    a, sa, ua = sigs(checked_path(sys.argv[1]))
+    b, sb, ub = sigs(checked_path(sys.argv[2]))
     new = b - a
     gone = a - b
     print(json.dumps({'before': dict(sa), 'after': dict(sb), 'unconnected_before': ua, 'unconnected_after': ub,
