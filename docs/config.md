@@ -125,8 +125,8 @@ radius = 14.0
 Each part goes to the nearest spot (from where it is) that is a legal placement on its own side, keeps its pads,
 stubs and vias `pocket_r` clear of every reserved pocket, keeps the loop short and reconnects every pad: a stub to
 own-net copper within `stub_max`, or a new via beside the pad (in a free ball-field pocket or on rings around the
-pad) that lands in a filled zone of its net on an inner layer; a via's hole stays `vip_gap` outside every pad. A
-part with no such spot stays. With `[rules] region_clearance = true` a `[[rules.region]]`'s `clearance` (e.g. 0.09
+pad) that lands in a filled zone of its net on an inner layer; a via's hole stays `vip_gap` outside every pad, and a
+spot that would put a pad of the part on an existing via is not taken. A part with no such spot stays. With `[rules] region_clearance = true` a `[[rules.region]]`'s `clearance` (e.g. 0.09
 inside a ball field whose `.kicad_dru` lowers the Power class there) applies to the exact check.
 
 ## Examples

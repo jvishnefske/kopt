@@ -327,6 +327,17 @@ impl Job<'_> {
     }
 }
 
+/// A via of the board has its hole closer than `gap` to a pad of `f` (a through via passes every layer, so the pad's
+/// layer does not matter; a blind via counts only on the layers it spans).
+fn via_in_pad(vias: &[Via], f: &Footprint, gap: f64) -> bool {
+    vias.iter().any(|v| {
+        f.pads.iter().any(|pd| {
+            let spans = v.kind == "through" || v.kind.is_empty() || pd.layers.iter().any(|l| l.starts_with('*') || *l == v.top || *l == v.bot);
+            spans && pad_dist(pd, (v.x, v.y)) < v.drill / 2.0 + gap
+        })
+    })
+}
+
 fn seg_pad_dist(pd: &crate::model::Pad, a: P, b: P) -> f64 {
     let n = ((dist(a, b) / 0.02).ceil() as usize).max(1);
     (0..=n)
@@ -429,6 +440,12 @@ impl Stage for DecapPlace {
                 ctx.budget.spend(work);
                 if !ok {
                     *why.entry("placement".into()).or_default() += 1;
+                    continue;
+                }
+                // no via in pad, existing vias included: a via of the pad's own net passes the clearance check, so
+                // its hole is kept `vip_gap` outside every pad of the part here
+                if via_in_pad(&bare.vias, &f, p.vip_gap) {
+                    *why.entry("via in pad".into()).or_default() += 1;
                     continue;
                 }
                 let links: Vec<Option<Link>> = (0..f.pads.len()).map(|q| if f.pads[q].net.is_empty() { None } else { job.link(&f, q) }).collect();
@@ -577,6 +594,41 @@ mod tests {
         assert!(near <= 4.0, "loop {near}");
         // deterministic
         assert_eq!(DecapPlace.run(&b, &ctx).unwrap().hash(), out.hash());
+    }
+
+    /// An existing via of the pad's own net is legal copper for the clearance check; the part must still not be
+    /// put down with a pad on it.
+    #[test]
+    fn never_lands_a_pad_on_an_existing_own_net_via() {
+        let m = board();
+        let c = cfg("");
+        let p = Params::new(c.decap.as_ref().unwrap()).unwrap();
+        let ctx = Ctx::new(c, 0, crate::zoo::Budget::unlimited());
+        let first = DecapPlace.run(&Board::new(m.clone()), &ctx).unwrap();
+        let spot = first.model().footprints.iter().find(|f| f.reference == "C1").unwrap().clone();
+        // plant a VR via where the VR pad would land, tied to the plane, not to C1's copper
+        let rail = spot.pads.iter().find(|pd| pd.net == "VR").unwrap();
+        let mut m2 = m.clone();
+        m2.vias.push(Via { net: "VR".into(), x: rail.x, y: rail.y, d: 0.45, drill: 0.3, kind: "through".into(), top: "F.Cu".into(), bot: "B.Cu".into(), ..Default::default() });
+        assert!(via_in_pad(&m2.vias, &spot, p.vip_gap), "the planted via is under the first run's pad");
+        let out = DecapPlace.run(&Board::new(m2.clone()), &ctx).unwrap();
+        let c1 = out.model().footprints.iter().find(|f| f.reference == "C1").unwrap();
+        assert!((c1.x, c1.y) != (9.4, 9.2), "C1 still moves");
+        assert!((c1.x, c1.y) != (spot.x, spot.y) || c1.pads.iter().zip(&spot.pads).any(|(a, b)| (a.x, a.y) != (b.x, b.y)), "not the spot over the via");
+        assert!(!via_in_pad(&out.model().vias, c1, p.vip_gap), "no via hole within vip_gap of a pad of C1");
+        assert!(out.model().vias.iter().any(|v| (v.x, v.y) == (rail.x, rail.y)), "the planted via stays");
+    }
+
+    #[test]
+    fn via_in_pad_respects_the_span_of_a_blind_via() {
+        let f = board().footprints.into_iter().find(|f| f.reference == "C1").unwrap();
+        let at = |kind: &str, top: &str, bot: &str| vec![Via { net: "VR".into(), x: 8.92, y: 9.2, d: 0.45, drill: 0.3, kind: kind.into(), top: top.into(), bot: bot.into(), ..Default::default() }];
+        assert!(via_in_pad(&at("through", "F.Cu", "B.Cu"), &f, 0.1));
+        assert!(via_in_pad(&at("blind", "F.Cu", "In1.Cu"), &f, 0.1));
+        assert!(!via_in_pad(&at("blind", "In2.Cu", "B.Cu"), &f, 0.1), "a via that does not reach the pad's layer");
+        let mut far = at("through", "F.Cu", "B.Cu");
+        far[0].x = 8.92 - 0.28 - 0.15 - 0.1 - 0.01;
+        assert!(!via_in_pad(&far, &f, 0.1), "hole edge just over vip_gap from the pad edge");
     }
 
     #[test]
